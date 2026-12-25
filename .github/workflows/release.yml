@@ -47,6 +47,7 @@ jobs:
           cp src-tauri/target/release/allwrite "out/$name/"
           cp packaging/allwrite.desktop README.md LICENSE "out/$name/"
           cp logos/markdown-reader-blue.svg "out/$name/allwrite.svg"
+          cp src/assets/inter-license.txt "out/$name/Inter-LICENSE.txt"
           tar -C out -czf "out/$name.tar.gz" "$name"
           cp src-tauri/target/release/bundle/deb/*.deb out/
           cp src-tauri/target/release/bundle/rpm/*.rpm out/
@@ -65,6 +66,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: files
@@ -76,5 +78,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          # The release text is this version's section of CHANGELOG.md.
+          awk -v v="${tag#v}" '/^## /{p=($2==v);next} p' CHANGELOG.md > notes.md
+          grep -q . notes.md
           gh release create "$tag" files/* --repo "$GITHUB_REPOSITORY" \
-            --title "allwrite ${tag}" --generate-notes
+            --title "allwrite ${tag}" --notes-file notes.md

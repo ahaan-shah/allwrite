@@ -1,6 +1,6 @@
 [package]
 name = "allwrite"
-version = "0.1.0"
+version = "0.2.0"
 description = "Minimal live-preview Markdown and text editor"
 edition = "2021"
 

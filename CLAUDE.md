@@ -137,7 +137,7 @@ Known WebKitGTK quirks: `loading="lazy"` images never loaded, so image widgets l
 
 Public repository `ahaan-shah/allwrite` on GitHub, branch `main`. Commit after each working change. Never commit secrets (see `.gitignore`).
 
-Releasing: bump the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and `packaging/PKGBUILD`, commit, then push a tag `vX.Y.Z`.
+Releasing: bump the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and `packaging/PKGBUILD`, add a `## X.Y.Z (date)` section to `CHANGELOG.md` (it becomes the release text), commit, then push a tag `vX.Y.Z`.
 `.github/workflows/release.yml` builds on Ubuntu 24.04 (x86-64 and ARM64, glibc 2.39 baseline) and publishes `allwrite-vX.Y.Z-<arch>-linux.tar.gz`, `.deb`, `.rpm` and `checksums.txt`.
 The root `install.sh` (the README's one-liner) downloads that tarball. `npx tauri build` without `--no-bundle` also makes the `.deb` / `.rpm` locally.
 README screenshots in `docs/screenshots/` come from `scripts/preview-headless.sh` with `tests/harness/readme.md`.

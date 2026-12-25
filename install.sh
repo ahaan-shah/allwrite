@@ -12,7 +12,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/ahaan-shah/allwrite/main/install.sh | sh -s -- --uninstall
 #
 # Environment:
-#   ALLWRITE_VERSION   install a specific version (e.g. 0.1.0) instead of the latest
+#   ALLWRITE_VERSION   install a specific version (e.g. 0.2.0) instead of the latest
 set -eu
 
 REPO="ahaan-shah/allwrite"

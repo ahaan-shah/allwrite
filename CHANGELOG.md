@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.2.0 (2026-12-25)
 
 **A new, quieter interface**
 - One slim bar with the title in a pill and the most used buttons; everything else is in one menu (`F10`) and the command palette. No status bar: the word count and the position are in the pill.
@@ -26,6 +26,6 @@
 - A wide table no longer makes the whole page scroll sideways.
 
 **Lighter**
-- Typing in a long note takes about half the time.
+- Typing in a long note takes about 40% less time.
 - A focused window no longer uses the processor while you do nothing.
 - Pictures that scroll out of view leave memory at once.

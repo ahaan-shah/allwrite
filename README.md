@@ -97,7 +97,7 @@ The script installs `allwrite` into `~/.local/bin` and adds a menu entry and
 icon, just for you (no root). It works on x86-64 and ARM64 and checks the
 download against the release's `checksums.txt`.
 - To also make allwrite your default app for Markdown files, use `sh -s -- --default` in place of `sh`.
-- To install a specific version, set `ALLWRITE_VERSION=0.1.0` first.
+- To install a specific version, set `ALLWRITE_VERSION=0.2.0` first.
 - To uninstall, use `sh -s -- --uninstall` in place of `sh`. Your settings are kept.
 
 allwrite needs **WebKitGTK 4.1**, which most desktops already have:
