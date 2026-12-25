@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes the images of kitchen-sink.md (ImageMagick). They are generated, so nothing in them belongs to anybody.
-cd "$(dirname "$0")" && mkdir -p img && cd img || exit
+cd "$(dirname "$0")/kitchen" && mkdir -p img && cd img || exit
 shape() { magick -size "$1" "gradient:$2" -fill none -stroke white -strokewidth "$3" -draw "$4" -strip "${@:5}"; }
 magick -size 480x270 gradient:'#5b7394'-'#92afb5' -fill '#e5c07b' -draw 'circle 380,70 380,40' -fill '#1b2229' -draw 'polygon 0,270 140,120 260,270' -draw 'polygon 160,270 320,150 480,270' -strip -colors 64 plain.png
 magick plain.png -resize 640x -quality 70 photo.jpg

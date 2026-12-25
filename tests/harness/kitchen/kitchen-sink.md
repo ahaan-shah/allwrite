@@ -3,30 +3,28 @@ title: Kitchen sink
 tags: [test, everything]
 ---
 
-# Kitchen sink with **bold**, *italic*, `code` and a [link](https://example.com)
+# Kitchen sink
 
-Everything allwrite shows, mixed and nested. This note is made up; see `make-images.sh` for its pictures.
+Everything allwrite can show, in one note: the everyday things first, then odd mixtures, and mistakes on purpose at the end. All of it is made up. Put the cursor on any line and its Markdown shows; move away and it is drawn again. Nothing should jump sideways while you do that.
 
-## Heading 2 with ~~strike~~ and `inline code`
+## 1. Headings
 
-### Heading 3 with ***bold italic***
+Look at: six sizes, one below the other, and formatting inside them.
+
+### Heading 3 with **bold**, *italic*, `code` and a [link](https://example.com)
 
 #### Heading 4 with a very long title that has to wrap onto a second row even in a window that is quite wide, or so one hopes
 
-##### Heading 5
+##### Heading 5 with ~~strike~~ and ***bold italic***
 
 ###### Heading 6
 
-Setext heading
-with two lines
-==============
+Underlined heading
+------------------
 
-Setext, level two
------------------
+## 2. Text
 
-# Closed heading #
-
-## Text
+Look at: each format next to the others, links in an accent color, and code in its own font.
 
 All in one line: **bold**, *italic*, ***both***, ~~gone~~, `code`, [a link](https://example.com/a_b "with a title"), <https://example.com/auto>, https://example.com/bare?q=1&r=2 and **bold with `code` and a [link](https://example.com) in it**, then *italic with **bold** inside*, ~~**bold and gone**~~.
 
@@ -37,15 +35,11 @@ in the same paragraph. Escapes: \*not italic\*, \# no heading, \[no link\], 1\. 
 
 Code with ticks: `` a ` b ``, a long one `const reallyLongInlineCode = someFunction(withArguments, thatGoOn, andOn, untilTheLineWraps, more, andMore)` in the text.
 
-An unbroken word: Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaftsmitgliedsversammlungsprotokollführerin and an address https://example.com/a/very/long/path/that/never/ends/and/has/no/spaces/at/all/so/it/has/to/break/somewhere/in/the/middle/of/it/index.html?with=a&long=query&string=too#and-a-fragment
-
 Emoji 😀 👩‍👩‍👧‍👦 🇪🇺 👍🏽, accents é ü ñ ő é, CJK 日本語のテキスト 中文文本 한국어 텍스트, Greek αβγ, Cyrillic Привет.
 
-عربي: هذا نص من اليمين إلى اليسار مع كلمة English في الوسط.
+## 3. Lists
 
-עברית: זהו טקסט מימין לשמאל, 123.
-
-## Lists
+Look at: every level has one column for its text. Bullets, numbers and boxes hang to the left of it, and wrapped rows start under the text.
 
 - Bullet with **bold**, `code` and a [link](https://example.com), long enough to wrap onto a second row so the hanging indent can be seen
   - Second level
@@ -93,7 +87,9 @@ Emoji 😀 👩‍👩‍👧‍👦 🇪🇺 👍🏽, accents é ü ñ ő é,
 
 - Another loose item
 
-## Quotes
+## 4. Quotes
+
+Look at: one bar for each level, all the way down, also next to lists and code.
 
 > A quote with **bold**, *italic*, `code` and a [link](https://example.com), long enough to wrap onto a second row inside of the bar.
 >
@@ -118,7 +114,9 @@ Emoji 😀 👩‍👩‍👧‍👦 🇪🇺 👍🏽, accents é ü ñ ő é,
 > A lazy quote
 that goes on without its mark
 
-## Code
+## 5. Code
+
+Look at: colors for known languages, and long lines that wrap inside of the box.
 
 ```rust
 // A long line, which has to stay readable: fn main() { let numbers: Vec<i32> = (1..=100).filter(|n| n % 3 == 0 || n % 5 == 0).collect(); println!("{numbers:?}"); }
@@ -156,10 +154,9 @@ tildes, with ``` inside
     indented code
         deeper
 
-```
-```
+## 6. Tables
 
-## Tables
+Look at: aligned columns, formatting in cells, and a wide table that scrolls by itself. Click a table to edit its text.
 
 | Left | Center | Right | Mixed |
 |:-----|:------:|------:|-------|
@@ -178,12 +175,9 @@ tildes, with ``` inside
 | A cell with a lot of text in it, so much that it has to wrap onto several rows because the column is not nearly wide enough for it all | ![tiny](img/tiny.png) |
 | https://example.com/a/long/address/in/a/table/cell/that/does/not/break | ![](img/drawing.svg) |
 
-| Uneven | rows |
-|---|---|
-| one |
-| one | two | three |
+## 7. Pictures
 
-## Pictures
+Look at: none is wider than the text, small ones keep their size, and the ones in a list or quote line up with it.
 
 In the text: ![tiny](img/tiny.png) sits in the line, ![](img/tiny.png)![](img/tiny.png) two in a row.
 
@@ -212,13 +206,9 @@ In the text: ![tiny](img/tiny.png) sits in the line, ![](img/tiny.png)![](img/ti
 
 ![With spaces](<img/name with spaces (1).png>) and ![encoded](img/name%20with%20spaces%20%281%29.png)
 
-![Missing](img/not-there.png)
+## 8. Lines across
 
-![Broken](img/broken.png)
-
-![]()
-
-## Rules
+Look at: three ways to write the same line.
 
 ---
 
@@ -226,7 +216,23 @@ In the text: ![tiny](img/tiny.png) sits in the line, ![](img/tiny.png)![](img/ti
 
 ___
 
-## Other syntax
+## 9. Right to left
+
+Look at: Arabic and Hebrew start at the right, and so do their bullets, numbers and quote bars.
+
+عربي: هذا نص من اليمين إلى اليسار مع كلمة English في الوسط.
+
+עברית: זהו טקסט מימין לשמאל, 123.
+
+- פריט ברשימה עם מספיק טקסט כדי לעבור לשורה שנייה, כך שאפשר לראות שהשורה השנייה מתחילה מתחת לטקסט ולא מתחת לנקודה
+  1. פריט מקונן
+  2. [ ] משימה
+
+> ציטוט בעברית
+
+## 10. Shown as typed
+
+Look at: allwrite does not draw these. They stay as plain, readable text.
 
 A footnote[^1] and another[^note]. Math: $e^{i\pi} + 1 = 0$ and
 
@@ -259,11 +265,43 @@ Term
 [short one]: https://example.com/short
 [pic]: img/tiny.png
 
-## Broken Markdown
+## 11. Awkward on purpose
 
-**unclosed bold and *mixed** up* marks, `unclosed code, [unclosed link](https://example.com, ![unclosed](img/
+Look at: words and addresses with no place to break must not make the page scroll sideways.
+
+An unbroken word: Donaudampfschifffahrtselektrizitätenhauptbetriebswerkbauunterbeamtengesellschaftsmitgliedsversammlungsprotokollführerin and an address https://example.com/a/very/long/path/that/never/ends/and/has/no/spaces/at/all/so/it/has/to/break/somewhere/in/the/middle/of/it/index.html?with=a&long=query&string=too#and-a-fragment
+
+Setext heading
+with two lines
+==============
+
+# Closed heading #
 
 []() [empty]() ****  __ ``
+
+A table with too few and too many cells:
+
+| Uneven | rows |
+|---|---|
+| one |
+| one | two | three |
+
+An empty code block:
+
+```
+```
+
+## 12. Mistakes on purpose
+
+Look at: broken Markdown stays as text, and a picture that cannot be shown says why. None of this is a fault of the app.
+
+A picture that does not exist: ![Missing](img/not-there.png)
+
+A file that is not a picture: ![Broken](img/broken.png)
+
+A picture without an address: ![]()
+
+**unclosed bold and *mixed** up* marks, `unclosed code, [unclosed link](https://example.com, ![unclosed](img/
 
 - 
 -

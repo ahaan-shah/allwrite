@@ -1,6 +1,7 @@
 import { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
+import { runsLeft } from '../src/editor/direction'
 import { bulletLine, isBullet, mapLines, orderedList, toggleInline } from '../src/editor/format'
 import { linkTarget, resolveImage } from '../src/editor/images'
 import { countWords, wordDelta } from '../src/stats'
@@ -79,6 +80,13 @@ describe('formatting a selection', () => {
   it('leaves spaces at the ends of a selection outside', () => {
     expect(edit('a word here', (v) => toggleInline(v, '**'), 2, 7)).toBe('a **word** here')
     expect(edit('a **word** here', (v) => toggleInline(v, '**'), 2, 11)).toBe('a **word** here'.replace(/\*\*/g, ''))
+  })
+})
+
+describe('direction', () => {
+  it('goes by the first letter', () => {
+    for (const s of ['עברית', '- [ ] 12 עברית English', '> عربي', '**עברית**']) expect(runsLeft(s)).toBe(true)
+    for (const s of ['', '- 1.', 'English עברית', 'é עברית', '日本 עברית']) expect(runsLeft(s)).toBe(false)
   })
 })
 

@@ -229,9 +229,9 @@ body.focus-mode #editor { border-radius: 0; }
 .find .pill-btn:last-child { margin-right: 1px; }
 
 
-/* Each line runs the way its own text does. */
-.mode-prose .cm-line, .cm-table-widget th, .cm-table-widget td { unicode-bidi: plaintext; }
-.mode-prose .cm-content { max-width: calc(var(--col) * 1ch + 56px); margin: 0 auto; }
+.cm-table-widget th, .cm-table-widget td { unicode-bidi: plaintext; }
+/* min-width: a wide table scrolls by itself and must not widen the page. */
+.mode-prose .cm-content { min-width: 0; max-width: calc(var(--col) * 1ch + 56px); margin: 0 auto; }
 /* Line numbers in prose: the gutter sits right beside the centered text column
    (the two auto margins split the free space), not at the window edge. */
 .mode-prose.numbered .cm-gutters { margin-left: auto; padding-left: 12px; }
@@ -313,12 +313,15 @@ body.focus-mode #editor { border-radius: 0; }
    The box before the text takes no room of its own and its content sits at the right, so whatever it shows
    (a bullet, "100.", or the marks as typed) runs out to the left and the text stays put. */
 .cm-content { --step: calc(var(--font-size) * 1.75); --quote-step: 19px; }
-.cm-line.cm-nest { position: relative; padding-left: calc(28px + var(--x)); }
+.cm-line.cm-nest { position: relative; padding-inline-start: calc(28px + var(--x)); }
 .cm-line.cm-quote { color: var(--quote); }
-.cm-line.cm-quote::before { content: ""; position: absolute; top: 0; bottom: 0; left: 28px; width: var(--x); background: var(--bars); pointer-events: none; }
-.cm-line.cm-codeblock.cm-nest-code { padding-left: 16px; margin-left: calc(28px + var(--x)); }
-.cm-line.cm-codeblock.cm-nest-code::before { left: calc(-1 * var(--x)); }
-.cm-li-box { display: inline-block; width: 16em; margin-left: -16em; text-align: right; white-space: pre; }
+.cm-line.cm-quote::before { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-start: 28px; width: var(--x); background: var(--bars); pointer-events: none; }
+.cm-line.cm-quote[dir=rtl]::before { transform: scaleX(-1); }
+.cm-line.cm-codeblock.cm-nest-code { padding-inline-start: 16px; margin-inline-start: calc(28px + var(--x)); }
+.cm-line.cm-codeblock.cm-nest-code::before { inset-inline-start: calc(-1 * var(--x)); }
+.cm-li-box { display: inline-block; width: 16em; margin-inline-start: -16em; text-align: end; white-space: pre; }
+/* Out to the right there is no spare room: it would make the page scroll sideways. */
+[dir=rtl] .cm-li-box { width: calc(28px + var(--x)); margin-inline-start: calc(-28px - var(--x)); }
 .cm-bullet::after { content: ""; display: inline-block; width: 0.55em; }
 .cm-bullet { color: var(--muted); font-weight: 700; }
 .cm-list-num { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -329,13 +332,13 @@ body.focus-mode #editor { border-radius: 0; }
   box-sizing: border-box;
   width: 1em;
   height: 1em;
-  margin: 0 0.45em 0 0;
+  margin-inline-end: 0.45em;
   vertical-align: -0.14em;
   border: 1.5px solid var(--muted);
   border-radius: 0.25em;
   cursor: pointer;
 }
-.cm-list-num .cm-checkbox { margin-right: 0.2em; }
+.cm-list-num .cm-checkbox { margin-inline-end: 0.2em; }
 .cm-checkbox:hover { border-color: var(--accent); }
 .cm-checkbox.checked { background: var(--accent); border-color: var(--accent); }
 .cm-checkbox.checked::after {
