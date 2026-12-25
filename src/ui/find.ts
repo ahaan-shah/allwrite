@@ -16,9 +16,36 @@ const MAX = 1000
 export function allMatches(state: EditorState, query: SearchQuery): Array<[number, number]> {
   const out: Array<[number, number]> = []
   if (!query.valid) return out
-  const cursor = query.getCursor(state)
-  for (let m = cursor.next(); !m.done && out.length < MAX; m = cursor.next()) out.push([m.value.from, m.value.to])
+  const scan = (from: number, to: number) => {
+    const cursor = query.getCursor(state, from, to)
+    for (let m = cursor.next(); !m.done && out.length < MAX; m = cursor.next()) out.push([m.value.from, m.value.to])
+  }
+  if (query.regexp || query.wholeWord || /[^ -~]/.test(query.search)) {
+    scan(0, state.doc.length)
+    return out
+  }
+  // Plain words, the usual case: let indexOf do the work, and use the slow cursor (which also folds
+  // accents and ligatures) only on lines that need it.
+  const word = query.caseSensitive ? query.search : query.search.toLowerCase()
+  let at = 0
+  for (const line of state.doc.iterLines()) {
+    if (/[^\t -~]/.test(line)) scan(at, at + line.length)
+    else {
+      const text = query.caseSensitive ? line : line.toLowerCase()
+      for (let i = text.indexOf(word); i >= 0 && out.length < MAX; i = text.indexOf(word, i + word.length)) out.push([at + i, at + i + word.length])
+    }
+    if (out.length >= MAX) break
+    at += line.length + 1
+  }
   return out
+}
+
+/** The first match from `start` on, or else the first in the document. */
+export function firstMatch(state: EditorState, query: SearchQuery, start: number): [number, number] | null {
+  if (!query.valid) return null
+  const next = query.getCursor(state, start).next()
+  const m = next.done ? query.getCursor(state).next() : next
+  return m.done ? null : [m.value.from, m.value.to]
 }
 
 let replaceRow: HTMLElement | null = null
@@ -92,7 +119,7 @@ export function findPanel(view: EditorView): Panel {
   /** Show the first match from where the search began, while typing. */
   const search = () => {
     send()
-    const next = matches.find((m) => m[0] >= start) ?? matches[0]
+    const next = firstMatch(view.state, getSearchQuery(view.state), start)
     if (next) view.dispatch({ selection: { anchor: next[0], head: next[1] }, scrollIntoView: true, userEvent: 'select.search' })
   }
   input.oninput = search
@@ -132,7 +159,10 @@ export function findPanel(view: EditorView): Panel {
       if (u.docChanged) {
         clearTimeout(timer)
         timer = window.setTimeout(recount, 200)
-      } else if (asked) recount()
+      } else if (asked) {
+        clearTimeout(timer)
+        timer = window.setTimeout(recount, 60)
+      }
       else if (u.selectionSet) showCount()
     },
     destroy: () => {

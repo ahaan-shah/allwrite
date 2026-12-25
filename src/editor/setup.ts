@@ -5,13 +5,15 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, type Extension, RangeSet, StateField } from '@codemirror/state'
+import { Compartment, EditorState, type Extension, type Range, RangeSet, StateField } from '@codemirror/state'
 import { EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type ViewUpdate } from '@codemirror/view'
-import { tags as t } from '@lezer/highlight'
+import { styleTags, tags as t } from '@lezer/highlight'
 import type { Mode } from '../types'
 import { findPanel } from '../ui/find'
+import { eachBlock } from './blocks'
 import { languages, loadLanguage } from './languages'
 import { livePreview } from './livePreview'
+import { noHtml } from './noHtml'
 import { tables } from './tables'
 
 // Colors are CSS variables, so a palette change needs no editor reconfiguration.
@@ -77,11 +79,11 @@ class HeadingGutterClass extends GutterMarker {
 const headingClasses = [1, 2, 3, 4, 5, 6].map((n) => new HeadingGutterClass(`gl-h${n}`))
 
 function headingMarks(state: EditorState): RangeSet<GutterMarker> {
-  const marks = []
-  for (let n = syntaxTree(state).topNode.firstChild; n; n = n.nextSibling) {
-    const m = /^(?:ATX|Setext)Heading(\d)$/.exec(n.name)
-    if (m) marks.push(headingClasses[Number(m[1]) - 1].range(state.doc.lineAt(n.from).from))
-  }
+  const marks: Range<GutterMarker>[] = []
+  eachBlock(syntaxTree(state), (name, _, from) => {
+    const i = name.indexOf('Heading')
+    if (i > 0) marks.push(headingClasses[Number(name[i + 7]) - 1].range(state.doc.lineAt(from).from))
+  })
   return RangeSet.of(marks)
 }
 
@@ -122,10 +124,18 @@ export interface EditorHooks {
 let hooks: EditorHooks
 let loadToken = 0
 
+const markdownSupport = markdown({
+  base: markdownLanguage,
+  codeLanguages: languages,
+  htmlTagLanguage: noHtml,
+  completeHTMLTags: false,
+  extensions: { props: [styleTags({ 'HTMLBlock HTMLTag': t.meta })] },
+})
+
 function modeExtensions(mode: Mode, live: boolean): Extension {
   if (mode === 'markdown') {
     return [
-      markdown({ base: markdownLanguage, codeLanguages: languages }),
+      markdownSupport,
       EditorView.lineWrapping,
       EditorView.editorAttributes.of({ class: live ? 'mode-prose mode-live' : 'mode-prose mode-source' }),
       live ? [livePreview(hooks.openUrl), tables] : [],

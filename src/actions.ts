@@ -144,7 +144,7 @@ async function pickRecent(): Promise<void> {
 
 function recentItem(path: string): Item {
   const cut = path.lastIndexOf('/')
-  return { label: path.slice(cut + 1), hint: homeShort(path.slice(0, cut)), icon: 'text', run: () => openFile(path) }
+  return { label: path.slice(cut + 1), hint: homeShort(path.slice(0, cut)), icon: 'file', run: () => openFile(path) }
 }
 
 /** The commands show at once; recent files and fonts join as soon as they are read. */

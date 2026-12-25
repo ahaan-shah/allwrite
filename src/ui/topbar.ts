@@ -78,16 +78,21 @@ export function initTopbar(): void {
     set(flag, d.readonly ? 'Read-only' : '')
     document.body.dataset.mode = d.mode
   }
+  let shown = -1
   const showWords = () => {
     const doc = app.view.state.doc
     if (app.doc.mode === 'code') {
+      shown = -1
       set(words, `${doc.lines.toLocaleString()} ${doc.lines === 1 ? 'line' : 'lines'}`)
-      words.dataset.tip = `${doc.length.toLocaleString()} characters`
       return
     }
     const n = app.words < 0 ? (app.words = countWords(doc.toString())) : app.words
-    set(words, `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`)
-    words.dataset.tip = `${doc.length.toLocaleString()} characters, ${readingTime(n)} to read`
+    if (n !== shown) set(words, `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`)
+    shown = n
+  }
+  words.onmouseover = () => {
+    const chars = `${app.view.state.doc.length.toLocaleString()} characters`
+    words.dataset.tip = app.doc.mode === 'code' ? chars : `${chars}, ${readingTime(app.words)} to read`
   }
   const showCursor = () => {
     const state = app.view.state

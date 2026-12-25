@@ -1,6 +1,7 @@
 // Small inline widgets used by live preview.
 
-import { EditorView, WidgetType } from '@codemirror/view'
+import type { ChangeSpec, EditorState } from '@codemirror/state'
+import { type EditorView, WidgetType } from '@codemirror/view'
 
 const BULLETS = ['•', '◦', '▪']
 
@@ -14,9 +15,12 @@ export class BulletWidget extends WidgetType {
   }
   toDOM(): HTMLElement {
     const s = document.createElement('span')
-    s.className = 'cm-bullet'
+    s.className = 'cm-li-box cm-bullet'
     s.textContent = BULLETS[this.level % BULLETS.length]
     return s
+  }
+  ignoreEvent(): boolean {
+    return false
   }
 }
 
@@ -51,11 +55,12 @@ export class HrWidget extends WidgetType {
 }
 
 export class CheckboxWidget extends WidgetType {
-  constructor(readonly checked: boolean) {
+  /** `boxed`: it takes the place of the bullet. */
+  constructor(readonly checked: boolean, readonly boxed: boolean) {
     super()
   }
   eq(other: CheckboxWidget): boolean {
-    return other.checked === this.checked
+    return other.checked === this.checked && other.boxed === this.boxed
   }
   toDOM(view: EditorView): HTMLElement {
     const box = document.createElement('span')
@@ -64,14 +69,25 @@ export class CheckboxWidget extends WidgetType {
     box.setAttribute('aria-checked', String(this.checked))
     box.addEventListener('mousedown', (e) => {
       e.preventDefault()
-      const pos = view.posAtDOM(box)
-      const text = view.state.sliceDoc(pos, pos + 3)
-      if (!/^\[[ xX]\]$/.test(text)) return
-      view.dispatch({ changes: { from: pos + 1, to: pos + 2, insert: text[1] === ' ' ? 'x' : ' ' } })
+      const change = view.state.readOnly ? null : toggleTask(view.state, view.posAtDOM(box))
+      if (change) view.dispatch({ changes: change })
     })
-    return box
+    if (!this.boxed) return box
+    const s = document.createElement('span')
+    s.className = 'cm-li-box'
+    s.append(box)
+    return s
   }
-  ignoreEvent(): boolean {
-    return true
+  ignoreEvent(e: Event): boolean {
+    return (e.target as HTMLElement).classList.contains('cm-checkbox')
   }
+}
+
+/** The change that ticks or clears the first task marker at or after `pos` in its line. */
+export function toggleTask(state: EditorState, pos: number): ChangeSpec | null {
+  const line = state.doc.lineAt(pos)
+  const m = /\[([ xX])\]/.exec(line.text.slice(pos - line.from))
+  if (!m) return null
+  const at = pos + m.index + 1
+  return { from: at, to: at + 1, insert: m[1] === ' ' ? 'x' : ' ' }
 }

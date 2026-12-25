@@ -40,13 +40,14 @@ export function openShortcuts(): void {
     ['Other', rows(all().map((c) => c.id).filter((id) => !listed.has(id)))],
     ['In the text', EDITOR_KEYS],
   ]
-  const sheet = h(
+  const columns = h(
     'div',
-    'sheet',
+    'columns',
     ...sections
       .filter(([, r]) => r.length)
       .map(([title, r]) => h('section', '', h('h3', '', title), ...r.map(([label, keys]) => h('div', 'shortcut', h('span', 'label', label), h('span', 'hint', keys))))),
   )
+  const sheet = h('div', 'sheet', columns)
   sheet.tabIndex = -1
   openOverlay('shortcuts', h('div', 'shortcuts', h('h2', '', 'Keyboard shortcuts'), sheet, h('p', 'note', 'Change any of these under [keys] in ~/.config/allwrite/config.toml')))
   sheet.focus() // arrow and page keys scroll

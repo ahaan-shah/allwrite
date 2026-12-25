@@ -4,6 +4,8 @@
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
 import { type EditorState, type Range, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
+import type { Tree } from '@lezer/common'
+import { eachBlock } from './blocks'
 
 export type Align = '' | 'left' | 'center' | 'right'
 
@@ -111,32 +113,67 @@ export class TableWidget extends WidgetType {
   }
 }
 
-export function tableDecorations(state: EditorState): Range<Decoration>[] {
-  const out: Range<Decoration>[] = []
-  const tree = ensureSyntaxTree(state, state.doc.length, 25) ?? syntaxTree(state)
-  const sel = state.selection.ranges
-  tree.iterate({
-    enter(ref) {
-      if (ref.name !== 'Table') return ref.name === 'Document' || ref.name === 'Blockquote' || ref.name.endsWith('List') || ref.name === 'ListItem'
-      const from = state.doc.lineAt(ref.from).from
-      const to = state.doc.lineAt(ref.to).to
-      if (sel.some((r) => r.from <= to && r.to >= from)) return false
+interface Found {
+  from: number
+  to: number
+  widget: TableWidget
+}
+
+/** Parsed tables by syntax node: a table is read once, not on every key pressed elsewhere. */
+const parsed = new WeakMap<Tree, TableWidget | false>()
+
+export function findTables(state: EditorState, tree: Tree): Found[] {
+  const out: Found[] = []
+  // Only top-level tables: those inside quotes or lists keep their raw form.
+  eachBlock(tree, (name, block, start) => {
+    if (name !== 'Table') return
+    const from = state.doc.lineAt(start).from
+    if (start !== from) return
+    const to = state.doc.lineAt(start + block.length).to
+    let widget = parsed.get(block)
+    if (widget === undefined) {
       const source = state.sliceDoc(from, to)
-      // Tables inside quotes or lists keep their raw form.
-      if (/^\s*>/.test(source) || ref.from !== from) return false
       const table = parseTable(source)
-      if (table) out.push(Decoration.replace({ widget: new TableWidget(source, table), block: true, kind: 'table' }).range(from, to))
-      return false
-    },
+      parsed.set(block, (widget = table ? new TableWidget(source, table) : false))
+    }
+    if (widget) out.push({ from, to, widget })
   })
   return out
 }
 
-export const tables = StateField.define<DecorationSet>({
-  create: (state) => Decoration.set(tableDecorations(state)),
-  update(deco, tr) {
-    if (tr.docChanged || tr.selection || syntaxTree(tr.startState) !== syntaxTree(tr.state)) return Decoration.set(tableDecorations(tr.state))
-    return deco
+interface TableState {
+  tree: Tree
+  found: Found[]
+  /** The found tables the selection does not touch. */
+  shown: Found[]
+  deco: DecorationSet
+}
+
+function build(state: EditorState, tree: Tree, found: Found[], old?: TableState): TableState {
+  const sel = state.selection.ranges
+  const shown = found.filter((t) => !sel.some((r) => r.from <= t.to && r.to >= t.from))
+  const same = old && shown.length === old.shown.length && shown.every((t, i) => t.widget === old.shown[i].widget && t.from === old.shown[i].from)
+  const deco = same ? old.deco : Decoration.set(shown.map((t) => Decoration.replace({ widget: t.widget, block: true, kind: 'table' }).range(t.from, t.to)))
+  return { tree, found, shown, deco }
+}
+
+export const tables = StateField.define<TableState>({
+  create(state) {
+    const tree = ensureSyntaxTree(state, state.doc.length, 25) ?? syntaxTree(state)
+    return build(state, tree, findTables(state, tree))
   },
-  provide: (f) => EditorView.decorations.from(f),
+  update(old, tr) {
+    const tree = syntaxTree(tr.state)
+    if (tr.docChanged || tree !== old.tree) return build(tr.state, tree, findTables(tr.state, tree), old)
+    return tr.selection ? build(tr.state, tree, old.found, old) : old
+  },
+  provide: (f) => EditorView.decorations.from(f, (s) => s.deco),
 })
+
+/** For tests. */
+export function tableDecorations(state: EditorState): Range<Decoration>[] {
+  const out: Range<Decoration>[] = []
+  const tree = ensureSyntaxTree(state, state.doc.length, 1000)!
+  build(state, tree, findTables(state, tree)).deco.between(0, state.doc.length, (from, to, d) => void out.push(d.range(from, to)))
+  return out
+}

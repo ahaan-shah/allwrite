@@ -67,21 +67,43 @@ describe('live preview decorations', () => {
     const doc = '- one\n- two\n\n1. first\n\nend'
     const d = decos(doc, far(doc))
     expect(d.filter((x) => x.kind === 'bullet').map((x) => x.from)).toEqual([0, 6])
-    expect(d.filter((x) => x.kind === 'num').map((x) => x.text)).toEqual(['1.'])
+    expect(d.filter((x) => x.kind === 'num').map((x) => x.text)).toEqual(['1. '])
+    // the marker shows as typed only while the cursor is at it, so text never jumps as you move through it
     expect(decos(doc, 2).filter((x) => x.kind === 'bullet').map((x) => x.from)).toEqual([6])
+    expect(decos(doc, 2).filter((x) => x.kind === 'indent').map((x) => x.text)).toEqual(['- '])
+    expect(decos(doc, 4).filter((x) => x.kind === 'bullet').map((x) => x.from)).toEqual([0, 6])
+  })
+
+  const listRows = (doc: string) => decos(doc, far(doc)).filter((x) => x.kind === 'list').map((x) => [x.from, x.spec.level])
+
+  it('gives list text one column per level, whatever the indent in the file', () => {
+    const doc = '- a\n  1. b\n     - c\n- d\n  more of d\nlazy\n\nend'
+    expect(listRows(doc)).toEqual([[0, 1], [4, 2], [11, 3], [20, 1], [24, 1], [36, 1]])
+    expect(decos(doc, far(doc)).filter((x) => ['bullet', 'num', 'indent'].includes(x.kind)).map((x) => x.text)).toEqual(['- ', '  1. ', '     - ', '- ', '  '])
+    // a line without any indent has no box to hang
+    expect(decos(doc, far(doc)).filter((x) => x.cls === 'cm-li').map((x) => x.from)).toEqual([36])
+  })
+
+  it('keeps list rows right inside quotes, around code and when only part is visible', () => {
+    const quoted = '> - a\n>   more\n> - b\n\nend'
+    expect(decos(quoted, far(quoted)).filter((x) => ['bullet', 'indent'].includes(x.kind)).map((x) => x.text)).toEqual(['- ', '  ', '- '])
+    expect(listRows('- a\n  ```\n  code\n  ```\n- b\n\nend')).toEqual([[0, 1], [23, 1]])
+    const doc = '- a\n- b\n  - c\n- d\n\nend'
+    const part = decos(doc, far(doc), [{ from: 4, to: 7 }, { from: 14, to: 17 }]).filter((x) => x.kind === 'list')
+    expect(part.map((x) => x.from)).toEqual([4, 14])
   })
 
   it('turns task markers into checkboxes', () => {
     const doc = '- [ ] todo\n- [x] done\n\nend'
     const d = decos(doc, far(doc))
     const boxes = d.filter((x) => x.kind === 'checkbox')
-    expect(boxes.map((x) => x.text)).toEqual(['[ ]', '[x]'])
+    expect(boxes.map((x) => x.text)).toEqual(['- [ ] ', '- [x] '])
     expect(boxes.map((x) => x.spec.widget.checked)).toEqual([false, true])
-    expect(d.filter((x) => x.kind === 'hide').map((x) => x.text)).toEqual(['- ', '- '])
+    expect(d.some((x) => x.kind === 'hide')).toBe(false)
     expect(d.filter((x) => x.kind === 'done').map((x) => x.text)).toEqual(['done'])
     expect(d.some((x) => x.kind === 'bullet')).toBe(false)
     // on the cursor line the raw text shows
-    expect(decos(doc, 4).filter((x) => x.kind === 'checkbox').map((x) => x.text)).toEqual(['[x]'])
+    expect(decos(doc, 4).filter((x) => x.kind === 'checkbox').map((x) => x.text)).toEqual(['- [x] '])
   })
 
   it('styles quotes and hides the marker', () => {

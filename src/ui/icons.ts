@@ -1,13 +1,13 @@
 // Only the icons we use are imported, so only those end up in the bundle.
 
 import {
-  Bold, CaseSensitive, Check, ChevronDown, ChevronRight, ChevronUp, Code, Command, Ellipsis, Eye, FilePlus, FolderOpen, Hash, Heading, History,
+  Bold, CaseSensitive, Check, ChevronDown, ChevronRight, ChevronUp, Code, Command, Ellipsis, Eye, FilePlus, FileText, FolderOpen, Hash, Heading, History,
   Image, Italic, Keyboard, Link, List, ListOrdered, ListTodo, Maximize, Minus, Pilcrow, Plus, Redo2, Regex, Replace, RotateCcw, Save, SaveAll,
   Search, Settings, SquareCode, Strikethrough, Table, TableOfContents, TextQuote, Type, Undo2, WholeWord, X, createElement,
 } from 'lucide'
 
 const ICONS = {
-  new: FilePlus, open: FolderOpen, recent: History, save: Save, saveas: SaveAll, reload: RotateCcw, undo: Undo2, redo: Redo2,
+  new: FilePlus, open: FolderOpen, recent: History, file: FileText, save: Save, saveas: SaveAll, reload: RotateCcw, undo: Undo2, redo: Redo2,
   bold: Bold, italic: Italic, strike: Strikethrough, code: Code, link: Link, heading: Heading, text: Pilcrow,
   list: List, ordered: ListOrdered, task: ListTodo, quote: TextQuote, codeblock: SquareCode, table: Table, image: Image, rule: Minus,
   outline: TableOfContents, search: Search, replace: Replace, source: Eye, focus: Maximize, numbers: Hash, font: Type,

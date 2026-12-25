@@ -62,7 +62,10 @@ function stepBack(): void {
 
 export function onEditorUpdate(u: ViewUpdate): void {
   if (u.docChanged) {
-    if (app.words >= 0) app.words += wordDelta(u.startState.doc, u.state.doc, u.changes)
+    if (app.words >= 0) {
+      const n = app.words + wordDelta(u.startState.doc, u.state.doc, u.changes)
+      app.words = Number.isNaN(n) ? -1 : n
+    }
     const saved = app.saved
     const dirty = !saved || u.state.doc.length !== saved.length || !u.state.doc.eq(saved)
     if (dirty !== app.doc.dirty) {

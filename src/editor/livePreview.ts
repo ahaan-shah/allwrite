@@ -13,7 +13,11 @@ const bulletDecos = [0, 1, 2].map((level) => Decoration.replace({ widget: new Bu
 const escaped = Decoration.mark({ class: 'cm-escaped', kind: 'escaped' })
 const hrDeco = Decoration.replace({ widget: new HrWidget(), kind: 'hr' })
 const inlineCode = Decoration.mark({ class: 'cm-inline-code', kind: 'code' })
-const listNum = Decoration.mark({ class: 'cm-list-num', kind: 'num' })
+// The marker of a list line sits in a box as wide as the line's indent, so text starts at one column per level.
+const boxNum = Decoration.mark({ class: 'cm-li-box cm-list-num', kind: 'num' })
+const boxRaw = Decoration.mark({ class: 'cm-li-box', kind: 'indent' })
+const boxCheck = [false, true].map((on) => Decoration.replace({ widget: new CheckboxWidget(on, true), kind: 'checkbox' }))
+const inlineCheck = [false, true].map((on) => Decoration.replace({ widget: new CheckboxWidget(on, false), kind: 'checkbox' }))
 const taskDone = Decoration.mark({ class: 'cm-task-done', kind: 'done' })
 
 const lineCache = new Map<string, Decoration>()
@@ -21,6 +25,28 @@ function lineDeco(cls: string): Decoration {
   let d = lineCache.get(cls)
   if (!d) lineCache.set(cls, (d = Decoration.line({ class: cls, kind: 'line' })))
   return d
+}
+
+/** Indent of a list line. `hang`: its first row starts back at the edge, for the box. */
+const listLines = new Map<string, Decoration>()
+function listLine(level: number, cls: string): Decoration {
+  const key = level + cls
+  let d = listLines.get(key)
+  if (!d) listLines.set(key, (d = Decoration.line({ class: cls, attributes: { style: `--li:${level}` }, kind: 'list', level })))
+  return d
+}
+
+/** Blocks that hold other blocks. */
+const CONTAINERS = new Set(['BulletList', 'OrderedList', 'ListItem', 'Blockquote'])
+
+interface ListRow {
+  level: number
+  /** The marker (or the indent of a following line), from the start of the line to its text. */
+  from: number
+  to: number
+  mark: Decoration | null
+  /** A quote inside the list item. */
+  quoted: boolean
 }
 
 function children(node: SyntaxNode, name: string): SyntaxNode[] {
@@ -50,7 +76,8 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
   const hide = (from: number, to: number) => {
     if (to > from) out.push(hideDeco.range(from, to))
   }
-  const seen = new Set<string>()
+  const seen = visible.length > 1 ? new Set<string>() : null
+  const rows = new Map<number, ListRow>()
   const lineSeen = new Set<string>()
   const addLine = (pos: number, cls: string) => {
     const key = pos + cls
@@ -63,6 +90,45 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
   const tree = ensureSyntaxTree(state, end, 30) ?? syntaxTree(state)
 
   for (const { from, to } of visible) {
+    const lineNo = (pos: number) => doc.lineAt(Math.min(Math.max(pos, from), to, doc.length)).number
+
+    /** Note where the text of each visible line of a list item starts. Items inside it come later and win. */
+    const listRows = (item: SyntaxNode) => {
+      let level = 0
+      let ordered = false
+      let quotes = 0
+      for (let p = item.parent; p; p = p.parent) {
+        if (p.name === 'Blockquote') quotes++
+        else if (p.name === 'BulletList' || p.name === 'OrderedList') {
+          if (!level++) ordered = p.name === 'OrderedList'
+        }
+      }
+      const quote = new RegExp(`^(?:[ \\t]*> ?){0,${quotes}}`)
+      const first = doc.lineAt(item.from)
+      const last = lineNo(item.to)
+      for (let n = lineNo(item.from); n <= last; n++) {
+        const line = doc.line(n)
+        const start = line.from + (quotes ? quote.exec(line.text)![0].length : 0)
+        if (n !== first.number) {
+          const rest = line.text.slice(start - line.from)
+          const indent = /^[ \t]*/.exec(rest)![0].length
+          rows.set(line.from, { level, from: start, to: start + indent, mark: null, quoted: rest[indent] === '>' })
+          continue
+        }
+        const marker = item.firstChild
+        const task = item.getChild('Task')?.getChild('TaskMarker')
+        const boxed = task && !ordered && task.to <= line.to ? task : null
+        let end = boxed ? boxed.to : marker ? marker.to : item.from
+        while (end < line.to && /[ \t]/.test(line.text[end - line.from])) end++
+        const mark = ordered ? boxNum : boxed ? boxCheck[+/x/i.test(doc.sliceString(boxed.from, boxed.to))] : bulletDecos[(level - 1) % 3]
+        rows.set(line.from, { level, from: Math.min(start, item.from), to: end, mark, quoted: false })
+      }
+    }
+    /** Code and tables keep their own layout. */
+    const notRows = (node: Span) => {
+      for (let n = lineNo(node.from); n <= lineNo(node.to); n++) rows.delete(doc.line(n).from)
+    }
+
     /** Add a class to every visible line of a block node. */
     const blockLines = (node: Span, cls: string, edges: boolean) => {
       const first = doc.lineAt(node.from).number
@@ -81,17 +147,17 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
       enter(ref) {
         const name = ref.name
         if (name === 'Document' || name === 'Paragraph') return
-        const key = name + '@' + ref.from
-        if (seen.has(key)) return false
-        seen.add(key)
-        const node = ref.node
+        if (seen && !CONTAINERS.has(name)) {
+          const key = name + '@' + ref.from
+          if (seen.has(key)) return false
+          seen.add(key)
+        }
 
-        const atx = /^ATXHeading(\d)$/.exec(name)
-        if (atx) {
+        if (name.startsWith('ATXHeading')) {
           const line = doc.lineAt(ref.from)
-          addLine(line.from, `cm-h cm-h${atx[1]}`)
+          addLine(line.from, `cm-h cm-h${name[10]}`)
           if (!touches(line.from, line.to)) {
-            for (const m of children(node, 'HeaderMark')) {
+            for (const m of children(ref.node, 'HeaderMark')) {
               if (m.from === ref.from) {
                 // leading #'s and the space after them
                 hide(m.from, doc.sliceString(m.to, m.to + 1) === ' ' ? m.to + 1 : m.to)
@@ -106,7 +172,7 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
         switch (name) {
           case 'SetextHeading1':
           case 'SetextHeading2': {
-            const mark = node.getChild('HeaderMark')
+            const mark = ref.node.getChild('HeaderMark')
             const lastText = mark ? doc.lineAt(mark.from).number - 1 : doc.lineAt(ref.to).number
             for (let n = doc.lineAt(ref.from).number; n <= lastText; n++) {
               addLine(doc.line(n).from, `cm-h cm-h${name.endsWith('1') ? 1 : 2}`)
@@ -124,28 +190,13 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
             }
             return
 
-          case 'ListMark': {
-            const item = node.parent
-            const list = item?.parent
-            if (list?.name === 'OrderedList') {
-              out.push(listNum.range(ref.from, ref.to))
-              return
-            }
-            if (lineActive(ref.from)) return
-            const task = item?.getChild('Task')
-            if (task && doc.lineAt(task.from).number === doc.lineAt(ref.from).number) {
-              hide(ref.from, task.from) // the checkbox stands in for the bullet
-            } else if (ref.to > ref.from) {
-              let depth = 0
-              for (let p = list?.parent; p; p = p.parent) if (p.name === 'BulletList' || p.name === 'OrderedList') depth++
-              out.push(bulletDecos[depth % 3].range(ref.from, ref.to))
-            }
+          case 'ListItem':
+            listRows(ref.node)
             return
-          }
 
           case 'Task': {
-            const marker = node.getChild('TaskMarker')
-            if (marker && /\[[xX]\]/.test(doc.sliceString(marker.from, marker.to))) {
+            const marker = ref.node.getChild('TaskMarker')
+            if (marker && /x/i.test(doc.sliceString(marker.from, marker.to))) {
               const gap = /^\s*/.exec(doc.sliceString(marker.to, ref.to))![0].length
               if (ref.to > marker.to + gap) out.push(taskDone.range(marker.to + gap, ref.to))
             }
@@ -153,9 +204,9 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
           }
 
           case 'TaskMarker':
-            if (!lineActive(ref.from)) {
-              const checked = /\[[xX]\]/.test(doc.sliceString(ref.from, ref.to))
-              out.push(Decoration.replace({ widget: new CheckboxWidget(checked), kind: 'checkbox' }).range(ref.from, ref.to))
+            // In a bullet list the checkbox takes the bullet's place, see listRows.
+            if (ref.node.parent?.parent?.parent?.name === 'OrderedList' && !touches(ref.from, ref.to)) {
+              out.push(inlineCheck[+/x/i.test(doc.sliceString(ref.from, ref.to))].range(ref.from, ref.to))
             }
             return
 
@@ -165,14 +216,15 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
 
           case 'FencedCode': {
             blockLines(ref, 'cm-codeblock', true)
+            notRows(ref)
             if (!touches(ref.from, ref.to)) {
               // Away from the cursor the fences give way to a small language label.
               const first = doc.lineAt(ref.from)
               const last = doc.lineAt(ref.to)
-              const info = node.getChild('CodeInfo')
+              const info = ref.node.getChild('CodeInfo')
               const lang = info ? doc.sliceString(info.from, info.to) : ''
-              if (first.to > first.from) {
-                out.push(Decoration.replace({ widget: new FenceWidget(lang), kind: 'fence' }).range(first.from, first.to))
+              if (first.to > ref.from) {
+                out.push(Decoration.replace({ widget: new FenceWidget(lang), kind: 'fence' }).range(ref.from, first.to))
               }
               if (last.number > first.number && /^\s*(`{3,}|~{3,})\s*$/.test(last.text)) hide(last.from, last.to)
             }
@@ -181,11 +233,13 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
 
           case 'CodeBlock':
             blockLines(ref, 'cm-codeblock', true)
+            notRows(ref)
             return false
 
           case 'Table':
             // Rendered as a widget by tables.ts when the cursor is elsewhere.
             blockLines(ref, 'cm-table', false)
+            notRows(ref)
             return false
 
           case 'Emphasis':
@@ -193,12 +247,12 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
           case 'Strikethrough':
             if (!touches(ref.from, ref.to)) {
               const markName = name === 'Strikethrough' ? 'StrikethroughMark' : 'EmphasisMark'
-              for (const m of children(node, markName)) hide(m.from, m.to)
+              for (const m of children(ref.node, markName)) hide(m.from, m.to)
             }
             return
 
           case 'InlineCode': {
-            const marks = children(node, 'CodeMark')
+            const marks = children(ref.node, 'CodeMark')
             if (!touches(ref.from, ref.to)) for (const m of marks) hide(m.from, m.to)
             out.push(inlineCode.range(ref.from, ref.to))
             return
@@ -212,8 +266,8 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
             return
 
           case 'Link': {
-            const marks = children(node, 'LinkMark')
-            const url = node.getChild('URL')
+            const marks = children(ref.node, 'LinkMark')
+            const url = ref.node.getChild('URL')
             if (!url || marks.length < 2) return // reference-style: leave as typed
             const textFrom = marks[0].to
             const textTo = marks[1].from
@@ -228,21 +282,21 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
           }
 
           case 'Autolink': {
-            if (!touches(ref.from, ref.to)) for (const m of children(node, 'LinkMark')) hide(m.from, m.to)
+            if (!touches(ref.from, ref.to)) for (const m of children(ref.node, 'LinkMark')) hide(m.from, m.to)
             return
           }
 
           case 'URL': {
             // Bare URLs and <autolinks>; URLs inside [text](url) are handled by 'Link'.
-            const parent = node.parent?.name
+            const parent = ref.node.parent?.name
             if (parent === 'Link' || parent === 'Image') return
             if (ref.to > ref.from) out.push(linkMark(doc.sliceString(ref.from, ref.to)).range(ref.from, ref.to))
             return
           }
 
           case 'Image': {
-            const marks = children(node, 'LinkMark')
-            const url = node.getChild('URL')
+            const marks = children(ref.node, 'LinkMark')
+            const url = ref.node.getChild('URL')
             if (!url || marks.length < 2) return false
             const alt = doc.sliceString(marks[0].to, marks[1].from)
             if (!touches(ref.from, ref.to)) hide(ref.from, ref.to)
@@ -259,6 +313,16 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
         }
       },
     })
+  }
+  for (const [pos, row] of rows) {
+    const { from, to, mark } = row
+    if (row.quoted) {
+      out.push(listLine(row.level, 'cm-li-quote').range(pos))
+      if (!touches(from, to)) hide(from, to)
+      continue
+    }
+    out.push(listLine(row.level, to > from ? 'cm-li cm-li-hang' : 'cm-li').range(pos))
+    if (to > from) out.push((mark && (mark === boxNum || !touches(from, to)) ? mark : boxRaw).range(from, to))
   }
   return out
 }
