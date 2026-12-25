@@ -1,4 +1,4 @@
-// Runs in the real app (tests/harness/caret.py): walks the cursor through the whole note.
+// Runs in the real app (tests/harness/in-app.py caret): walks the cursor through the whole note.
 //  1. Nothing before or after the cursor moves sideways or changes height when it enters a list or quote line.
 //  2. A click on any letter puts the cursor at that letter.
 //  3. Down and Right get from the top to the bottom without getting stuck, and never change the text.
