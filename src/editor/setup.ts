@@ -5,13 +5,14 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirro
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { HighlightStyle, bracketMatching, indentOnInput, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
-import { Compartment, EditorState, type Extension, type Range, RangeSet, StateField } from '@codemirror/state'
+import { Compartment, EditorState, type Extension, Prec, type Range, RangeSet, StateField } from '@codemirror/state'
 import { EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type ViewUpdate } from '@codemirror/view'
 import { styleTags, tags as t } from '@lezer/highlight'
 import type { Mode } from '../types'
 import { findPanel } from '../ui/find'
 import { eachBlock } from './blocks'
 import { languages, loadLanguage } from './languages'
+import { listKeymap } from './lists'
 import { livePreview } from './livePreview'
 import { noHtml } from './noHtml'
 import { tables } from './tables'
@@ -129,6 +130,7 @@ const markdownSupport = markdown({
   codeLanguages: languages,
   htmlTagLanguage: noHtml,
   completeHTMLTags: false,
+  addKeymap: false, // listKeymap instead
   extensions: { props: [styleTags({ 'HTMLBlock HTMLTag': t.meta })] },
 })
 
@@ -136,6 +138,7 @@ function modeExtensions(mode: Mode, live: boolean): Extension {
   if (mode === 'markdown') {
     return [
       markdownSupport,
+      Prec.high(keymap.of(listKeymap)),
       EditorView.lineWrapping,
       EditorView.editorAttributes.of({ class: live ? 'mode-prose mode-live' : 'mode-prose mode-source' }),
       live ? [livePreview(hooks.openUrl), tables] : [],

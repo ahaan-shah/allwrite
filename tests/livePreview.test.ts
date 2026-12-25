@@ -87,7 +87,7 @@ describe('live preview decorations', () => {
   it('keeps list rows right inside quotes, around code and when only part is visible', () => {
     const quoted = '> - a\n>   more\n> - b\n\nend'
     expect(decos(quoted, far(quoted)).filter((x) => ['bullet', 'indent'].includes(x.kind)).map((x) => x.text)).toEqual(['- ', '  ', '- '])
-    expect(listRows('- a\n  ```\n  code\n  ```\n- b\n\nend')).toEqual([[0, 1], [23, 1]])
+    expect(listRows('- a\n  ```\n  code\n  ```\n- b\n\nend')).toEqual([[0, 1], [4, 1], [10, 1], [17, 1], [23, 1]])
     const doc = '- a\n- b\n  - c\n- d\n\nend'
     const part = decos(doc, far(doc), [{ from: 4, to: 7 }, { from: 14, to: 17 }]).filter((x) => x.kind === 'list')
     expect(part.map((x) => x.from)).toEqual([4, 14])

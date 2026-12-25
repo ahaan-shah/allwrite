@@ -310,10 +310,16 @@ body.focus-mode #editor { border-radius: 0; }
    sits in a box right before it. */
 .cm-line.cm-li { --step: calc(var(--font-size) * 1.75); --edge-x: 28px; --in: calc(var(--li) * var(--step)); padding-left: calc(var(--edge-x) + var(--in)); }
 .cm-line.cm-li.cm-quote { --edge-x: 16px; }
+.cm-line.cm-li-code { --in: 0em; }
+.cm-line.cm-codeblock.cm-li-code { margin-left: calc(28px + var(--li) * var(--font-size) * 1.75); }
+.cm-line.cm-table.cm-li-code { margin-left: calc(var(--li) * var(--font-size) * 1.75); }
 .cm-line.cm-li-hang { text-indent: calc(var(--in) * -1); }
-.cm-li-box { display: inline-block; min-width: var(--in); text-indent: 0; text-align: right; white-space: pre; }
+/* The box has a fixed width and its content sits at the right, so whatever it shows (a bullet, "100.", or the
+   marker as typed), the text after it stays put. What does not fit runs out to the left, into spare room. */
+.cm-li-box { display: inline-block; box-sizing: content-box; width: calc(var(--in) + 5em); margin-left: -5em; text-indent: 0; text-align: right; white-space: pre; }
 .cm-line.cm-li-quote { margin-left: calc(28px + var(--li) * var(--font-size) * 1.75); }
-.cm-bullet { padding-right: 0.55em; color: var(--muted); font-weight: 700; }
+.cm-bullet::after { content: ""; display: inline-block; width: 0.55em; }
+.cm-bullet { color: var(--muted); font-weight: 700; }
 .cm-list-num { color: var(--muted); font-variant-numeric: tabular-nums; }
 .cm-task-done { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
 .cm-checkbox {
@@ -329,6 +335,7 @@ body.focus-mode #editor { border-radius: 0; }
   border-radius: 0.25em;
   cursor: pointer;
 }
+.cm-list-num .cm-checkbox { margin-right: 0.2em; }
 .cm-checkbox:hover { border-color: var(--accent); }
 .cm-checkbox.checked { background: var(--accent); border-color: var(--accent); }
 .cm-checkbox.checked::after {

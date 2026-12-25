@@ -2,7 +2,7 @@
 // Only the visible part of the document is walked.
 
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
-import type { EditorState, Range } from '@codemirror/state'
+import { type EditorState, type Range, countColumn } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 import { ImageWidget, imageCtx } from './images'
@@ -45,8 +45,17 @@ interface ListRow {
   from: number
   to: number
   mark: Decoration | null
-  /** A quote inside the list item. */
-  quoted: boolean
+  /** The column its text starts at. */
+  col: number
+  /** 'quote': a quote inside the list item; 'code': code or a table, which keeps its own look. */
+  kind: 'text' | 'quote' | 'code'
+}
+
+/** Length of the leading white space of `text` up to column `col`. */
+function indentTo(text: string, col: number): number {
+  let i = 0
+  for (let at = 0; at < col && (text[i] === ' ' || text[i] === '\t'); i++) at = text[i] === '\t' ? at + 4 - (at % 4) : at + 1
+  return i
 }
 
 function children(node: SyntaxNode, name: string): SyntaxNode[] {
@@ -105,6 +114,8 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
       }
       const quote = new RegExp(`^(?:[ \\t]*> ?){0,${quotes}}`)
       const first = doc.lineAt(item.from)
+      const head = first.text.slice(quotes ? quote.exec(first.text)![0].length : 0)
+      const col = countColumn(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]{0,4}/.exec(head)?.[0] ?? '', 4)
       const last = lineNo(item.to)
       for (let n = lineNo(item.from); n <= last; n++) {
         const line = doc.line(n)
@@ -112,21 +123,26 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
         if (n !== first.number) {
           const rest = line.text.slice(start - line.from)
           const indent = /^[ \t]*/.exec(rest)![0].length
-          rows.set(line.from, { level, from: start, to: start + indent, mark: null, quoted: rest[indent] === '>' })
+          rows.set(line.from, { level, from: start, to: start + indent, mark: null, col, kind: rest[indent] === '>' ? 'quote' : 'text' })
           continue
         }
         const marker = item.firstChild
         const task = item.getChild('Task')?.getChild('TaskMarker')
-        const boxed = task && !ordered && task.to <= line.to ? task : null
+        const boxed = task && task.to <= line.to ? task : null
         let end = boxed ? boxed.to : marker ? marker.to : item.from
         while (end < line.to && /[ \t]/.test(line.text[end - line.from])) end++
         const mark = ordered ? boxNum : boxed ? boxCheck[+/x/i.test(doc.sliceString(boxed.from, boxed.to))] : bulletDecos[(level - 1) % 3]
-        rows.set(line.from, { level, from: Math.min(start, item.from), to: end, mark, quoted: false })
+        rows.set(line.from, { level, from: Math.min(start, item.from), to: end, mark, col, kind: 'text' })
       }
     }
-    /** Code and tables keep their own layout. */
-    const notRows = (node: Span) => {
-      for (let n = lineNo(node.from); n <= lineNo(node.to); n++) rows.delete(doc.line(n).from)
+    /** Code and tables in a list keep their own look, but start at its text column. */
+    const codeRows = (node: Span) => {
+      for (let n = lineNo(node.from); n <= lineNo(node.to); n++) {
+        const row = rows.get(doc.line(n).from)
+        if (!row) return
+        row.kind = 'code'
+        if (!row.mark) row.to = row.from + indentTo(doc.sliceString(row.from, row.to), row.col)
+      }
     }
 
     /** Add a class to every visible line of a block node. */
@@ -216,7 +232,7 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
 
           case 'FencedCode': {
             blockLines(ref, 'cm-codeblock', true)
-            notRows(ref)
+            codeRows(ref)
             if (!touches(ref.from, ref.to)) {
               // Away from the cursor the fences give way to a small language label.
               const first = doc.lineAt(ref.from)
@@ -226,20 +242,21 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
               if (first.to > ref.from) {
                 out.push(Decoration.replace({ widget: new FenceWidget(lang), kind: 'fence' }).range(ref.from, first.to))
               }
-              if (last.number > first.number && /^\s*(`{3,}|~{3,})\s*$/.test(last.text)) hide(last.from, last.to)
+              const close = ref.node.lastChild
+              if (last.number > first.number && close?.name === 'CodeMark') hide(close.from, last.to)
             }
             return false
           }
 
           case 'CodeBlock':
             blockLines(ref, 'cm-codeblock', true)
-            notRows(ref)
+            codeRows(ref)
             return false
 
           case 'Table':
             // Rendered as a widget by tables.ts when the cursor is elsewhere.
             blockLines(ref, 'cm-table', false)
-            notRows(ref)
+            codeRows(ref)
             return false
 
           case 'Emphasis':
@@ -316,12 +333,12 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
   }
   for (const [pos, row] of rows) {
     const { from, to, mark } = row
-    if (row.quoted) {
+    if (row.kind === 'quote') {
       out.push(listLine(row.level, 'cm-li-quote').range(pos))
       if (!touches(from, to)) hide(from, to)
       continue
     }
-    out.push(listLine(row.level, to > from ? 'cm-li cm-li-hang' : 'cm-li').range(pos))
+    out.push(listLine(row.level, row.kind === 'code' ? 'cm-li-code' : to > from ? 'cm-li cm-li-hang' : 'cm-li').range(pos))
     if (to > from) out.push((mark && (mark === boxNum || !touches(from, to)) ? mark : boxRaw).range(from, to))
   }
   return out
