@@ -130,15 +130,30 @@ pub fn builtin(portal: PortalState, source: &'static str, map: &BTreeMap<String,
         .into_theme(source, map)
 }
 
-pub fn current(portal: PortalState, map: &BTreeMap<String, String>) -> Theme {
-    if let Some(t) = wal_file()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|j| parse_pywal(&j, map))
-    {
-        return t;
+/// The palette for a color mode. "light" / "dark" use pywal's when it is that kind, else the built-in one;
+/// anything else ("system") follows pywal, then the desktop's light / dark setting.
+fn choose(mode: &str, wal: Option<Theme>, portal: PortalState, map: &BTreeMap<String, String>) -> Theme {
+    if mode == "light" || mode == "dark" {
+        let dark = mode == "dark";
+        return match wal {
+            Some(t) if t.dark == dark => t,
+            _ => builtin(PortalState { scheme: Some(if dark { 1 } else { 2 }), ..portal }, "builtin", map),
+        };
     }
-    let source = if portal.scheme.is_some() { "portal" } else { "builtin" };
-    builtin(portal, source, map)
+    wal.unwrap_or_else(|| builtin(portal, if portal.scheme.is_some() { "portal" } else { "builtin" }, map))
+}
+
+/// None while pywal is still writing its file: the rest of it is about to arrive.
+pub fn current(mode: &str, portal: PortalState, map: &BTreeMap<String, String>) -> Option<Theme> {
+    let wal = match wal_file().and_then(|p| std::fs::read_to_string(p).ok()) {
+        Some(json) => Some(parse_pywal(&json, map)?),
+        None => None,
+    };
+    Some(choose(mode, wal, portal, map))
+}
+
+pub fn fallback(mode: &str, portal: PortalState, map: &BTreeMap<String, String>) -> Theme {
+    choose(mode, None, portal, map)
 }
 
 // ---- XDG desktop portal (only consulted when pywal is absent) ----
@@ -268,6 +283,20 @@ mod tests {
         assert!(parse_pywal("{}", &BTreeMap::new()).is_none());
         assert!(parse_pywal("not json", &BTreeMap::new()).is_none());
         assert!(parse_pywal(&sample().replace("#101418", "red"), &BTreeMap::new()).is_none());
+    }
+
+    #[test]
+    fn color_mode() {
+        let m = BTreeMap::new();
+        let none = PortalState::default();
+        let wal = || parse_pywal(&sample(), &m); // a dark palette
+        assert_eq!(choose("system", wal(), none, &m).source, "pywal");
+        assert_eq!(choose("dark", wal(), none, &m).source, "pywal");
+        let light = choose("light", wal(), none, &m);
+        assert!(!light.dark && light.source == "builtin");
+        assert!(choose("dark", None, PortalState { scheme: Some(2), accent: None }, &m).dark);
+        assert!(!choose("system", None, PortalState { scheme: Some(2), accent: None }, &m).dark);
+        assert!(choose("nonsense", None, none, &m).dark);
     }
 
     #[test]

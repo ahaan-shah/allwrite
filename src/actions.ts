@@ -6,7 +6,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { type Command, register } from './commands'
 import { ensureFonts, guard, homeShort, newFile, openFile, quit, reloadFromDisk, save, saveAs, toggleSource, updateConfig } from './doc'
-import { bulletLine, headingLine, insertCodeBlock, insertLink, insertRule, insertTable, mapLines, orderedList, quoteLine, taskLine, toggleInline } from './editor/format'
+import { bulletLine, headingLine, insertCodeBlock, insertLink, insertRule, insertTable, isBullet, isHeading, isQuote, isTask, mapLines, orderedList, quoteLine, taskLine, toggleInline } from './editor/format'
 import { headings } from './editor/headings'
 import { imageExt, imageFile, imagePaths, insertImageMarkdown } from './editor/images'
 import { quickPicks } from './fonts'
@@ -32,13 +32,11 @@ async function ensureSaved(): Promise<boolean> {
   return saveAs()
 }
 
-export async function addImage(src: string, pos?: number): Promise<void> {
-  if (!(await ensureSaved())) return
-  try {
-    insertImageMarkdown(app.view, await invoke<string>('import_image', { src }), pos)
-  } catch (e) {
-    toast(String(e))
-  }
+export async function addImages(paths: string[], pos?: number): Promise<void> {
+  if (app.doc.readonly || !(await ensureSaved())) return
+  const rels: string[] = []
+  for (const src of paths) await invoke<string>('import_image', { src }).then((rel) => rels.push(rel), (e) => toast(String(e)))
+  if (rels.length) insertImageMarkdown(app.view, rels, pos)
 }
 
 /** Save an image's bytes (from a paste or drop) into assets/ and link it. */
@@ -48,7 +46,7 @@ async function addImageBytes(file: File, pos?: number): Promise<void> {
   const buf = await file.arrayBuffer() // read before any dialog: the clipboard data does not survive it
   if (!(await ensureSaved())) return
   try {
-    insertImageMarkdown(app.view, await invoke<string>('save_image', new Uint8Array(buf), { headers: { ext } }), pos)
+    insertImageMarkdown(app.view, [await invoke<string>('save_image', new Uint8Array(buf), { headers: { ext } })], pos)
   } catch (e) {
     toast(String(e))
   }
@@ -56,14 +54,19 @@ async function addImageBytes(file: File, pos?: number): Promise<void> {
 
 /** Ask the backend to read the system clipboard (WebKitGTK does not always pass images to the page). */
 async function pasteImageFromSystem(quiet: boolean): Promise<boolean> {
-  if (!(await ensureSaved())) return false
   try {
-    const rels = await invoke<string[]>('paste_image')
+    // An untitled document needs a place first, but only when there is an image to put there.
+    const read = () => invoke<string[]>('paste_image')
+    const rels = await read().catch(async (e) => {
+      if (e !== 'untitled') throw e
+      return (await ensureSaved()) ? read() : null
+    })
+    if (!rels) return false
     if (!rels.length) {
       if (!quiet) toast('No image on the clipboard')
       return false
     }
-    for (const rel of rels) insertImageMarkdown(app.view, rel)
+    insertImageMarkdown(app.view, rels)
     return true
   } catch (e) {
     toast(String(e))
@@ -89,9 +92,7 @@ export function onPaste(e: ClipboardEvent, view: EditorView): boolean {
   const paths = imagePaths(uris || text)
   if (paths.length) {
     e.preventDefault()
-    void (async () => {
-      for (const p of paths) await addImage(p)
-    })()
+    void addImages(paths)
     return true
   }
   const sel = view.state.selection.main
@@ -116,7 +117,7 @@ export function onPaste(e: ClipboardEvent, view: EditorView): boolean {
 async function pickImage(): Promise<void> {
   if (!(await ensureSaved())) return
   const picked = await openDialog({ multiple: false, defaultPath: app.doc.dir, filters: [{ name: 'Images', extensions: IMAGE_EXTS }] })
-  if (typeof picked === 'string') await addImage(picked)
+  if (typeof picked === 'string') await addImages([picked])
   app.view.focus()
 }
 
@@ -204,12 +205,12 @@ export function registerActions(): void {
   const fmt = (id: string, label: string, icon: string, keys: string, fn: () => void, extra: Partial<Command> = {}): Command => ({
     id, label, icon, keys, edits: true, enabled: inMarkdown, run: () => (inMarkdown() ? fn() : undefined), ...extra,
   })
-  const level = (n: number) => () => mapLines(v(), (t) => headingLine(t, n))
+  const level = (n: number) => () => mapLines(v(), (t) => headingLine(t, n), n ? isHeading(n) : undefined)
   register(
     { id: 'new', label: 'New file', keys: 'Ctrl+N', icon: 'new', run: newFile },
     { id: 'open', label: 'Open file…', keys: 'Ctrl+O', icon: 'open', run: () => openFile() },
     { id: 'open-recent', label: 'Open recent…', keys: 'Ctrl+Shift+R', icon: 'recent', run: pickRecent },
-    { id: 'save', label: 'Save', keys: 'Ctrl+S', icon: 'save', run: save },
+    { id: 'save', label: 'Save', keys: 'Ctrl+S', icon: 'save', run: () => save() },
     { id: 'save-as', label: 'Save as…', keys: 'Ctrl+Shift+S', icon: 'saveas', run: saveAs },
     { id: 'reload', label: 'Reload from disk', icon: 'reload', enabled: () => !!app.doc.path, run: async () => { if (await guard()) await reloadFromDisk() } },
 
@@ -225,10 +226,10 @@ export function registerActions(): void {
     fmt('h2', 'Heading 2', 'heading', 'Ctrl+2', level(2), { checked: () => headingLevel() === 2 }),
     fmt('h3', 'Heading 3', 'heading', 'Ctrl+3', level(3), { checked: () => headingLevel() === 3 }),
     fmt('normal', 'Normal text', 'text', 'Ctrl+0', level(0), { checked: () => headingLevel() === 0 }),
-    fmt('bullet', 'Bullet list', 'list', 'Ctrl+Shift+8', () => mapLines(v(), bulletLine)),
+    fmt('bullet', 'Bullet list', 'list', 'Ctrl+Shift+8', () => mapLines(v(), bulletLine, isBullet)),
     fmt('ordered', 'Numbered list', 'ordered', 'Ctrl+Shift+7', () => orderedList(v())),
-    fmt('task', 'Task list', 'task', 'Ctrl+Shift+T', () => mapLines(v(), taskLine)),
-    fmt('quote', 'Quote', 'quote', 'Ctrl+Shift+.', () => mapLines(v(), quoteLine)),
+    fmt('task', 'Task list', 'task', 'Ctrl+Shift+T', () => mapLines(v(), taskLine, isTask)),
+    fmt('quote', 'Quote', 'quote', 'Ctrl+Shift+.', () => mapLines(v(), quoteLine, isQuote)),
     fmt('codeblock', 'Code block', 'codeblock', 'Ctrl+Alt+C', () => insertCodeBlock(v())),
     fmt('table', 'Table', 'table', '', () => insertTable(v())),
     fmt('image', 'Image…', 'image', 'Ctrl+Shift+I', () => void pickImage()),
@@ -259,6 +260,14 @@ export function registerActions(): void {
     { id: 'zoom-reset', label: 'Normal text size', keys: 'Ctrl+Shift+0', run: () => zoom(0) },
     { id: 'text-font', label: 'Text font…', icon: 'font', run: () => pickFont('text') },
     { id: 'code-font', label: 'Code font…', icon: 'font', run: () => pickFont('code') },
+    {
+      id: 'theme-mode', label: 'Colors: system, light or dark', icon: 'colors',
+      run: () => {
+        const next = ({ system: 'light', light: 'dark', dark: 'system' } as const)[app.config.app.mode] ?? 'system'
+        updateConfig((c) => (c.app.mode = next))
+        toast(`Color mode: ${next}`)
+      },
+    },
     {
       id: 'autosave', label: 'Save automatically', icon: 'save', checked: () => app.config.app.autosave,
       run: () => {

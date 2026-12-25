@@ -6,9 +6,11 @@ export interface FontCfg {
   column_width: number
 }
 
+export type ColorMode = 'system' | 'light' | 'dark'
+
 export interface Config {
   font: FontCfg
-  app: { autosave: boolean; remote_images: boolean; line_numbers: boolean }
+  app: { autosave: boolean; remote_images: boolean; line_numbers: boolean; mode: ColorMode }
   keys: Record<string, string>
   theme: Record<string, string>
 }
@@ -32,6 +34,12 @@ export interface OpenedFile {
   content: string
   readonly: boolean
   exists: boolean
+  bom: boolean
 }
+
+/** What happened to the open file on disk. "same": it is back to what it was. */
+export type FileChange = 'changed' | 'gone' | 'same'
+
+export type SaveError = { kind: 'conflict'; message: FileChange } | { kind: 'error'; message: string }
 
 export type Mode = 'markdown' | 'text' | 'code'

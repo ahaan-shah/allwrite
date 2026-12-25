@@ -47,6 +47,9 @@ const chrome = EditorView.theme({
   '.cm-content': { caretColor: 'var(--cursor)', padding: '40px 0 45vh' },
   '.cm-line': { padding: '0 28px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--cursor)', borderLeftWidth: '2px' },
+  // The cursor blinks for ten seconds after the last key or click and then stays: blinking on for ever
+  // costs 1-2% of a CPU core for as long as the window has the focus.
+  '.cm-cursorLayer': { animationIterationCount: '8 !important' },
   '.cm-selectionBackground': { backgroundColor: 'var(--well)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
   '.cm-selectionMatch': { backgroundColor: 'var(--well)' },

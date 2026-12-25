@@ -10,6 +10,8 @@ interface Row {
   el: HTMLElement
   toggle?: () => void
   step?: (dir: number) => void
+  /** Called once the row is on screen. */
+  show?: () => void
 }
 
 function row(label: string, control: HTMLElement, act: Omit<Row, 'el'>): Row {
@@ -61,6 +63,36 @@ function toggle(label: string, get: () => boolean, set: (v: boolean) => void): R
   return r
 }
 
+/** A pill with a few choices; the chosen one sits on a thumb that slides over. */
+function choice<T extends string>(label: string, options: Array<{ label: string; value: T }>, get: () => T, set: (v: T) => void): Row {
+  const thumb = h('span', 'thumb')
+  const cells = options.map((o) => {
+    const b = h('button', '', o.label)
+    b.tabIndex = -1
+    b.onclick = () => put(o.value)
+    return b
+  })
+  const seg = h('div', 'segmented', thumb, ...cells)
+  const index = () => Math.max(0, options.findIndex((o) => o.value === get()))
+  const show = () => {
+    const i = index()
+    cells.forEach((c, n) => c.classList.toggle('on', n === i))
+    thumb.style.width = `${cells[i].offsetWidth}px`
+    thumb.style.transform = `translateX(${cells[i].offsetLeft}px)`
+  }
+  const put = (v: T) => {
+    if (v !== get()) set(v)
+    show()
+  }
+  return row(label, seg, {
+    step: (dir) => {
+      const next = options[index() + dir]
+      if (next) put(next.value)
+    },
+    show,
+  })
+}
+
 export function openSettings(): void {
   const c = () => app.config
   const rows = [
@@ -69,11 +101,12 @@ export function openSettings(): void {
     stepper('Text size', () => c().font.size, (v) => updateConfig((x) => (x.font.size = v)), 1, 9, 40),
     stepper('Line height', () => c().font.line_height, (v) => updateConfig((x) => (x.font.line_height = v)), 0.1, 1, 3, (v) => v.toFixed(v * 10 % 1 ? 2 : 1)),
     stepper('Column width', () => c().font.column_width, (v) => updateConfig((x) => (x.font.column_width = v)), 4, 32, 200),
+    choice('Colors', [{ label: 'System', value: 'system' }, { label: 'Light', value: 'light' }, { label: 'Dark', value: 'dark' }], () => c().app.mode, (v) => updateConfig((x) => (x.app.mode = v))),
     toggle('Line numbers', () => c().app.line_numbers, (v) => updateConfig((x) => (x.app.line_numbers = v))),
     toggle('Save automatically', () => c().app.autosave, (v) => updateConfig((x) => (x.app.autosave = v))),
     toggle('Load images from the web', () => c().app.remote_images, (v) => updateConfig((x) => (x.app.remote_images = v))),
   ]
-  const list = h('div', 'list', ...rows.map((r) => r.el), h('p', 'note', 'Colors follow your desktop. More in ~/.config/allwrite/config.toml'))
+  const list = h('div', 'list', ...rows.map((r) => r.el), h('p', 'note', 'More in ~/.config/allwrite/config.toml'))
   const panel = h('div', 'settings', h('h2', '', 'Settings'), list)
   panel.onkeydown = (e) => {
     const i = rows.findIndex((r) => r.el === document.activeElement)
@@ -85,5 +118,6 @@ export function openSettings(): void {
     e.preventDefault()
   }
   openOverlay('settings', panel)
+  for (const r of rows) r.show?.()
   rows[0].el.focus({ preventScroll: true })
 }

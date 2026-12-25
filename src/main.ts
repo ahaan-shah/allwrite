@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
-import { addImage, onPaste, openUrl, registerActions } from './actions'
+import { addImages, onPaste, openUrl, registerActions } from './actions'
 import { all, get, run } from './commands'
 import { onEditorUpdate, onFileChanged, openFile, quit, showFile } from './doc'
 import { createEditor } from './editor/setup'
@@ -12,7 +12,7 @@ import { applyFonts } from './fonts'
 import { buildKeymap, comboFromEvent } from './keymap'
 import { app, on } from './state'
 import { applyTheme } from './theme'
-import type { Config, OpenedFile, Theme } from './types'
+import type { Config, FileChange, OpenedFile, Theme } from './types'
 import { closeOverlay, initOverlay, overlayKind, toast } from './ui/overlay'
 import { initTooltips } from './ui/tooltip'
 import { initTopbar } from './ui/topbar'
@@ -108,20 +108,18 @@ async function main(): Promise<void> {
   void win.setTitle(`${app.doc.name} — allwrite`)
 
   await listen<Theme>('theme-changed', (e) => applyTheme(e.payload))
-  await listen<string>('file-changed', (e) => onFileChanged(e.payload))
+  await listen<[string, FileChange]>('file-changed', (e) => onFileChanged(e.payload))
   await win.onCloseRequested(async (e) => {
     e.preventDefault()
     await quit()
   })
   await getCurrentWebview().onDragDropEvent((e) => {
     if (e.payload.type !== 'drop') return
-    const scale = window.devicePixelRatio || 1
-    const pos = app.view.posAtCoords({ x: e.payload.position.x / scale, y: e.payload.position.y / scale }) ?? undefined
+    // GTK gives page coordinates here, whatever the type says: no division by the display scale.
+    const pos = app.view.posAtCoords(e.payload.position) ?? undefined
     const images = e.payload.paths.filter((p) => IMAGE.test(p))
     if (images.length && app.doc.mode === 'markdown') {
-      void (async () => {
-        for (const p of images) await addImage(p, pos)
-      })()
+      void addImages(images, pos)
     } else if (e.payload.paths[0]) {
       void openFile(e.payload.paths[0])
     }

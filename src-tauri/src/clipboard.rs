@@ -44,7 +44,7 @@ pub fn uri_list_paths(body: &str) -> Vec<String> {
         .collect()
 }
 
-fn percent_decode(s: &str) -> String {
+pub fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -73,11 +73,12 @@ pub fn read() -> Result<Clip, String> {
             Box::new(|t: &str| run("xclip", &["-selection", "clipboard", "-t", t, "-o"])),
         )
     };
-    let types = run(list[0], &list[1..]).ok_or_else(|| {
-        if wayland { "Reading the clipboard needs wl-clipboard (pacman -S wl-clipboard)" } else { "Reading the clipboard needs xclip" }
+    // The tools also fail when the clipboard is empty; only a missing tool is worth telling.
+    let out = Command::new(list[0]).args(&list[1..]).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|_| {
+        if wayland { "Reading the clipboard needs wl-clipboard" } else { "Reading the clipboard needs xclip" }
             .to_string()
     })?;
-    let types = String::from_utf8_lossy(&types);
+    let types = String::from_utf8_lossy(&out.stdout);
     if let Some((mime, ext)) = best_image_type(&types) {
         let bytes = get(mime).filter(|b| !b.is_empty()).ok_or("could not read the image on the clipboard")?;
         return Ok(Clip::Image { bytes, ext });

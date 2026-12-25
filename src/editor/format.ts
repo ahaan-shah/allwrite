@@ -15,7 +15,10 @@ export function toggleInline(view: EditorView, mark: string): void {
   }
   view.dispatch(
     state.changeByRange((range) => {
-      const { from, to } = range
+      // Marks right next to a space are not Markdown: "**word **" shows its stars.
+      const text = state.sliceDoc(range.from, range.to)
+      const from = text.trim() ? range.from + text.length - text.trimStart().length : range.from
+      const to = text.trim() ? range.to - (text.length - text.trimEnd().length) : range.to
       const before = state.sliceDoc(Math.max(0, from - 3), from)
       const after = state.sliceDoc(to, to + 3)
       if (before.endsWith(mark) && after.startsWith(mark) && lone(before, true) && lone(after, false)) {
@@ -50,25 +53,41 @@ export function headingLine(text: string, level: number): string {
 
 const LIST_PREFIX = /^(\s*)(?:[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+)?/
 
+export const isBullet = (t: string) => /^\s*[-*+]\s+(?!\[[ xX]\]\s)/.test(t)
+export const isTask = (t: string) => /^\s*[-*+]\s+\[[ xX]\]\s/.test(t)
+export const isQuote = (t: string) => /^\s*>/.test(t)
+export const isOrdered = (t: string) => /^\s*\d+[.)]\s+/.test(t)
+export const isHeading = (level: number) => (t: string) => new RegExp(`^\\s{0,3}#{${level}}(\\s|$)`).test(t)
+
 export function bulletLine(text: string): string {
-  if (/^\s*[-*+]\s+(?!\[[ xX]\]\s)/.test(text)) return text.replace(/^(\s*)[-*+]\s+/, '$1')
+  if (isBullet(text)) return text.replace(/^(\s*)[-*+]\s+/, '$1')
   return text.replace(LIST_PREFIX, '$1- ')
 }
 
 export function taskLine(text: string): string {
-  if (/^\s*[-*+]\s+\[[ xX]\]\s/.test(text)) return text.replace(/^(\s*)[-*+]\s+\[[ xX]\]\s+/, '$1')
+  if (isTask(text)) return text.replace(/^(\s*)[-*+]\s+\[[ xX]\]\s+/, '$1')
   return text.replace(LIST_PREFIX, '$1- [ ] ')
 }
 
 export function quoteLine(text: string): string {
-  return /^\s*>/.test(text) ? text.replace(/^(\s*)>\s?/, '$1') : '> ' + text
+  return isQuote(text) ? text.replace(/^(\s*)>\s?/, '$1') : '> ' + text
 }
 
-/** Apply a per-line transform to every line touched by the selection. */
-export function mapLines(view: EditorView, fn: (text: string) => string): void {
+/**
+ * Apply a per-line transform to every line touched by the selection. With `has`, the command is a toggle:
+ * it takes the format away only when every line has it, and otherwise leaves lines alone that do.
+ */
+export function mapLines(view: EditorView, fn: (text: string) => string, has?: (text: string) => boolean): void {
   const { state } = view
   const changes: ChangeSpec[] = []
   const seen = new Set<number>()
+  const some = state.selection.ranges.some((r) => {
+    for (let n = state.doc.lineAt(r.from).number, last = state.doc.lineAt(r.to).number; n <= last; n++) {
+      const { text } = state.doc.line(n)
+      if (text.trim() && !has?.(text)) return true
+    }
+    return false
+  })
   for (const r of state.selection.ranges) {
     const last = state.doc.lineAt(r.to).number
     for (let n = state.doc.lineAt(r.from).number; n <= last; n++) {
@@ -77,6 +96,7 @@ export function mapLines(view: EditorView, fn: (text: string) => string): void {
       const line = state.doc.line(n)
       // Skip blank lines inside a multi-line selection.
       if (!line.text.trim() && seen.size > 1) continue
+      if (has && some && has(line.text)) continue
       const next = fn(line.text)
       if (next !== line.text) changes.push({ from: line.from, to: line.to, insert: next })
     }
@@ -112,7 +132,12 @@ export function orderedLine(text: string, index: number): string {
 /** Number every non-blank selected line 1, 2, 3… (or remove the numbers again). */
 export function orderedList(view: EditorView): void {
   let i = 0
-  mapLines(view, (t) => orderedLine(t, ++i))
+  const { state } = view
+  const { from, to } = state.selection.main
+  const lines = state.sliceDoc(state.doc.lineAt(from).from, state.doc.lineAt(to).to).split('\n').filter((l) => l.trim())
+  // Some lines numbered already: number them all anew.
+  const strip = lines.every(isOrdered)
+  mapLines(view, (t) => orderedLine(strip || !isOrdered(t) ? t : t.replace(/^(\s*)\d+[.)]\s+/, '$1'), ++i))
 }
 
 /**

@@ -188,6 +188,11 @@ body.focus-mode #topbar { display: none; }
 .stepper output { min-width: 34px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
 .stepper .icon-btn { width: 26px; height: 26px; border-radius: 13px; }
 .stepper .icon-btn:hover { background: var(--chosen); }
+.segmented { position: relative; flex: none; display: flex; height: 30px; padding: 0 2px; border-radius: 15px; background: var(--ground); }
+.segmented button { position: relative; padding: 0 11px; font-size: 12px; color: var(--muted); }
+.segmented button:hover, .segmented button.on { color: var(--bright); }
+.segmented button.on { font-weight: 500; }
+.segmented .thumb { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 13px; background: var(--chosen); transition: transform 180ms ease-out, width 180ms ease-out; }
 .switch { flex: none; width: 38px; height: 22px; padding: 3px; border-radius: 11px; background: var(--chosen); transition: background-color 150ms; }
 .switch::after { content: ""; display: block; width: 16px; height: 16px; border-radius: 8px; background: var(--fg); transition: transform 150ms ease-out; }
 .switch.on { background: var(--accent); }

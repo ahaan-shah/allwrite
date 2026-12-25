@@ -103,10 +103,19 @@ const EXT: Record<string, string> = {
   'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/avif': 'avif',
 }
 
-export function insertImageMarkdown(view: EditorView, rel: string, pos?: number): void {
-  const at = pos ?? view.state.selection.main.from
-  const to = pos ?? view.state.selection.main.to
-  const text = `![](${rel.includes(' ') ? `<${rel}>` : rel})`
+/** A file path as a Markdown link target. Most names go in as they are, so the text stays readable. */
+export function linkTarget(path: string): string {
+  // These would end the path early or be read as something else; the rest is fine between < and >.
+  const safe = path.replace(/[%?#<>\\\n]/g, encodeURIComponent)
+  return /[\s()]/.test(safe) ? `<${safe}>` : safe
+}
+
+export function insertImageMarkdown(view: EditorView, paths: string[], pos?: number): void {
+  const { main } = view.state.selection
+  // The document may have become shorter while the files were being copied.
+  const at = Math.min(pos ?? main.from, view.state.doc.length)
+  const to = pos === undefined ? main.to : at
+  const text = paths.map((p) => `![](${linkTarget(p)})`).join('\n')
   view.dispatch({ changes: { from: at, to, insert: text }, selection: { anchor: at + text.length }, userEvent: 'input.paste' })
 }
 

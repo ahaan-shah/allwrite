@@ -1,6 +1,5 @@
 // The open document: new / open / save / reload, dirty tracking, config updates.
 
-import { Transaction } from '@codemirror/state'
 import type { ViewUpdate } from '@codemirror/view'
 import { invoke } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
@@ -10,15 +9,18 @@ import { modeFor } from './editor/languages'
 import { setLineNumbers, setLive, showDocument } from './editor/setup'
 import { applyFonts } from './fonts'
 import { app, emit } from './state'
-import type { Config, OpenedFile } from './types'
 import { wordDelta } from './stats'
-import { ask, hideNotice, showNotice, toast } from './ui/overlay'
+import { difference, lineEnding } from './text'
+import type { Config, FileChange, OpenedFile, SaveError } from './types'
+import { ask, hideNotice, overlayKind, showNotice, toast } from './ui/overlay'
 
 const LARGE = 5_000_000
 
 export function showFile(f: OpenedFile | null): void {
   const content = f?.content ?? ''
   const large = content.length > LARGE
+  const { eol, mixed } = lineEnding(content)
+  clearTimeout(autosaveTimer)
   app.doc = {
     path: f?.path ?? '',
     name: f?.name ?? 'Untitled',
@@ -26,7 +28,10 @@ export function showFile(f: OpenedFile | null): void {
     mode: modeFor(f?.name ?? ''),
     dirty: false,
     readonly: f?.readonly ?? false,
-    crlf: content.includes('\r\n'),
+    eol,
+    bom: f?.bom ?? false,
+    conflict: null,
+    force: false,
     large,
   }
   imageCtx.dir = app.doc.dir
@@ -47,10 +52,21 @@ export function showFile(f: OpenedFile | null): void {
   emit('cursor')
   app.view.focus()
   if (app.doc.readonly) toast('Not valid UTF-8 — opened read-only')
+  else if (mixed) toast(`Mixed line endings — saving makes them all ${eol === '\r\n' ? 'Windows' : eol === '\r' ? 'old Mac' : 'Unix'} ones`)
   else if (large && app.doc.mode === 'markdown') toast('Large file — live preview is off')
 }
 
 let autosaveTimer = 0
+
+const autosaves = () => app.config.app.autosave && !!app.doc.path && !app.doc.readonly && !app.doc.conflict
+
+function armAutosave(): void {
+  clearTimeout(autosaveTimer)
+  if (!app.doc.dirty || !autosaves()) return
+  autosaveTimer = window.setTimeout(() => {
+    if (app.doc.dirty && autosaves()) void save()
+  }, 1200)
+}
 
 /** Dim the buttons while typing, until the mouse moves. */
 function stepBack(): void {
@@ -75,10 +91,7 @@ export function onEditorUpdate(u: ViewUpdate): void {
     if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) {
       stepBack()
     }
-    if (dirty && app.config.app.autosave && app.doc.path && !app.doc.readonly) {
-      clearTimeout(autosaveTimer)
-      autosaveTimer = window.setTimeout(() => void save(), 1200)
-    }
+    armAutosave()
   }
   if (u.docChanged || u.selectionSet) emit('cursor')
 }
@@ -86,12 +99,18 @@ export function onEditorUpdate(u: ViewUpdate): void {
 /** Returns true when it is fine to replace the current document. */
 export async function guard(): Promise<boolean> {
   if (!app.doc.dirty) return true
-  const r = await ask(`Save changes to ${app.doc.name}?`, [
-    { label: 'Save', value: 'save', primary: true },
-    { label: 'Discard', value: 'discard' },
-    { label: 'Cancel', value: 'cancel' },
-  ])
-  if (r === 'save') return save()
+  if (autosaves() && (await save())) return true
+  const changed = app.doc.conflict === 'changed'
+  const r = await ask(
+    changed ? `${app.doc.name} was also changed by another program. Save your version over it?` : `Save changes to ${app.doc.name}?`,
+    [
+      { label: changed ? 'Save mine' : 'Save', value: 'save', primary: true },
+      { label: 'Discard', value: 'discard' },
+      { label: 'Cancel', value: 'cancel' },
+    ],
+  )
+  if (r === 'save') return save(changed)
+  if (r === 'discard') clearTimeout(autosaveTimer)
   return r === 'discard'
 }
 
@@ -102,12 +121,12 @@ export async function newFile(): Promise<void> {
 }
 
 export async function openFile(path?: string): Promise<void> {
-  if (!(await guard())) return
   if (!path) {
     const picked = await openDialog({ multiple: false, directory: false, defaultPath: app.doc.dir || undefined })
     if (typeof picked !== 'string') return
     path = picked
   }
+  if (!(await guard())) return
   try {
     showFile(await invoke<OpenedFile>('read_file', { path }))
   } catch (e) {
@@ -115,90 +134,137 @@ export async function openFile(path?: string): Promise<void> {
   }
 }
 
-async function writeTo(path: string): Promise<boolean> {
-  const doc = app.view.state.doc
-  const content = doc.sliceString(0, doc.length, app.doc.crlf ? '\r\n' : '\n')
-  try {
-    const f = await invoke<OpenedFile>('write_file', { path, content })
-    const renamed = f.path !== app.doc.path
-    app.saved = doc
-    app.doc.path = f.path
-    app.doc.name = f.name
-    app.doc.dir = f.dir
-    app.doc.dirty = !app.view.state.doc.eq(doc)
-    imageCtx.dir = f.dir
-    if (renamed) {
-      const mode = modeFor(f.name)
-      if (mode !== app.doc.mode) {
-        // The file type changed: rebuild the editor for the new mode.
-        const sel = app.view.state.selection
-        app.doc.mode = mode
-        showDocument(app.view, { content: doc.toString(), name: f.name, mode, live: !app.sourceMode && !app.doc.large, readonly: false })
-        app.saved = app.view.state.doc
-        app.doc.dirty = false
-        app.view.dispatch({ selection: sel })
-        emit('mode')
-      } else {
-        refreshLive() // images now resolve against the new folder
-      }
-    }
-    hideNotice()
-    emit('doc')
-    return true
-  } catch (e) {
-    toast(`Could not save: ${e}`)
-    return false
-  }
+/** Saves run one after another, so an older text never lands on top of a newer one. */
+let saving: Promise<unknown> = Promise.resolve()
+
+function writeTo(path: string, force: boolean): Promise<boolean> {
+  const mine = app.doc
+  const run = saving.then(() => (app.doc === mine ? write(path, force) : false))
+  saving = run
+  return run
 }
 
-export async function save(): Promise<boolean> {
+async function write(path: string, force: boolean): Promise<boolean> {
+  const mine = app.doc
+  const text = app.view.state.doc
+  clearTimeout(autosaveTimer)
+  let f: OpenedFile
+  try {
+    f = await invoke<OpenedFile>('write_file', { path, content: text.sliceString(0, text.length, mine.eol), bom: mine.bom, force: force || mine.force })
+  } catch (e) {
+    if (app.doc === mine) saveFailed(path, e as SaveError)
+    return false
+  }
+  if (app.doc !== mine) return true
+  const renamed = f.path !== mine.path
+  const reopened = mine.readonly
+  Object.assign(mine, { path: f.path, name: f.name, dir: f.dir, conflict: null, force: false, readonly: false })
+  app.saved = text
+  imageCtx.dir = f.dir
+  const mode = modeFor(f.name)
+  if (mode !== mine.mode || reopened) {
+    // Another file type, or no longer read-only: set the editor up again. (Typing went on during the save.)
+    const { doc, selection } = app.view.state
+    mine.mode = mode
+    showDocument(app.view, { content: doc.toString(), name: f.name, mode, live: !app.sourceMode && !mine.large, readonly: false })
+    app.view.dispatch({ selection })
+    emit('mode')
+  } else if (renamed) refreshLive() // images now resolve against the new folder
+  mine.dirty = !app.view.state.doc.eq(text)
+  hideNotice()
+  emit('doc')
+  armAutosave()
+  return true
+}
+
+function saveFailed(path: string, e: SaveError): void {
+  if (e?.kind === 'conflict') return onFileChanged([path, e.message])
+  const why = e?.kind === 'error' ? e.message : String(e)
+  showNotice(`Not saved: ${why}`, [
+    { label: 'Try again', run: () => void save() },
+    { label: 'Save as…', run: () => void saveAs() },
+  ])
+}
+
+/** Save. `force` replaces the file even if another program changed it. */
+export async function save(force = false): Promise<boolean> {
   if (app.doc.readonly) {
-    toast('This file is read-only (not valid UTF-8). Use Save As.')
+    toast('This file is read-only (not valid UTF-8). Use Save as.')
     return false
   }
   if (!app.doc.path) return saveAs()
-  return writeTo(app.doc.path)
+  // Saving a file that was deleted brings it back; one that was changed is not replaced without asking.
+  return writeTo(app.doc.path, force || app.doc.conflict === 'gone')
 }
 
 export async function saveAs(): Promise<boolean> {
-  const suggested = app.doc.path || (app.doc.dir ? `${app.doc.dir}/untitled.md` : 'untitled.md')
+  const mine = app.doc
+  const suggested = mine.path || (mine.dir ? `${mine.dir}/untitled.md` : 'untitled.md')
   const path = await saveDialog({ defaultPath: suggested })
-  if (!path) return false
-  app.doc.readonly = false
-  return writeTo(path)
+  if (!path || app.doc !== mine) return false
+  return writeTo(path, true) // the dialog has asked about replacing a file
 }
 
-/** Replace the buffer with what is on disk, keeping the cursor where it was. */
+/** Take over what is on disk. Undo brings back the text from before. */
 export async function reloadFromDisk(): Promise<void> {
-  if (!app.doc.path) return
+  const mine = app.doc
+  const before = app.view.state.doc
+  if (!mine.path) return
+  let f: OpenedFile
   try {
-    const f = await invoke<OpenedFile>('read_file', { path: app.doc.path })
-    const view = app.view
-    const head = Math.min(view.state.selection.main.head, f.content.replace(/\r\n/g, '\n').length)
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: f.content },
-      selection: { anchor: head },
-      annotations: Transaction.addToHistory.of(false),
-    })
-    app.saved = view.state.doc
-    app.doc.dirty = false
-    app.doc.crlf = f.content.includes('\r\n')
-    hideNotice()
-    emit('doc')
+    f = await invoke<OpenedFile>('read_file', { path: mine.path })
   } catch (e) {
-    toast(String(e))
+    return toast(String(e))
   }
+  if (app.doc !== mine) return
+  if (!f.exists) return onFileChanged([mine.path, 'gone'])
+  // Typed while the file was being read: that is not to be lost.
+  if (app.view.state.doc !== before) return onFileChanged([mine.path, 'changed'])
+  if (f.readonly !== mine.readonly) return showFile(f)
+  const { view } = app
+  const change = difference(before.toString(), f.content.replace(/\r\n?/g, '\n'))
+  const tr = view.state.update({ changes: change ?? [], userEvent: 'reload' })
+  Object.assign(mine, { conflict: null, force: false, eol: lineEnding(f.content).eol, bom: f.bom })
+  app.saved = tr.newDoc
+  if (change) view.dispatch(tr)
+  mine.dirty = false
+  hideNotice()
+  emit('doc')
 }
 
-export function onFileChanged(path: string): void {
-  if (path !== app.doc.path) return
-  if (!app.doc.dirty) void reloadFromDisk()
-  else {
-    showNotice(`${app.doc.name} changed on disk.`, [
+/** Another program changed, deleted or put back the open file. */
+export function onFileChanged([path, change]: [string, FileChange]): void {
+  const { doc } = app
+  if (path !== doc.path) return
+  doc.force = false
+  if (change === 'same') {
+    doc.conflict = null
+    doc.dirty = !app.saved || !app.view.state.doc.eq(app.saved)
+    hideNotice()
+    armAutosave()
+    return emit('doc')
+  }
+  if (change === 'changed' && !doc.dirty) return void reloadFromDisk()
+  doc.conflict = change
+  if (change === 'gone') {
+    // The only copy is the one in the window now.
+    app.saved = null
+    doc.dirty = true
+    showNotice(`${doc.name} was deleted or moved.`, [{ label: 'Save it again', run: () => void save() }])
+  } else {
+    showNotice(`${doc.name} was changed by another program.`, [
       { label: 'Reload', run: () => void reloadFromDisk() },
-      { label: 'Keep mine', run: () => {} },
+      {
+        label: 'Keep mine',
+        run: () => {
+          doc.conflict = null
+          doc.force = true // the next save may replace it
+          armAutosave()
+        },
+      },
     ])
   }
+  emit('doc')
 }
 
 export function refreshLive(): void {
@@ -217,6 +283,7 @@ export function toggleSource(): void {
 let configTimer = 0
 
 export function updateConfig(change: (c: Config) => void): void {
+  const { mode } = app.config.app
   change(app.config)
   applyFonts(app.config.font)
   if (imageCtx.remote !== app.config.app.remote_images) {
@@ -224,11 +291,18 @@ export function updateConfig(change: (c: Config) => void): void {
     refreshLive()
   }
   setLineNumbers(app.config.app.line_numbers, app.view, app.doc.mode)
+  armAutosave()
   emit('config')
   clearTimeout(configTimer)
-  configTimer = window.setTimeout(() => {
-    invoke('set_config', { config: app.config }).catch((e) => toast(`Could not save settings: ${e}`))
-  }, 300)
+  configTimer = window.setTimeout(saveConfig, 300)
+  // The colors come from the backend, so a new color mode goes there at once.
+  if (mode !== app.config.app.mode) void saveConfig()
+}
+
+async function saveConfig(): Promise<void> {
+  clearTimeout(configTimer)
+  configTimer = 0
+  await invoke('set_config', { config: app.config }).catch((e) => toast(`Settings not saved: ${e}`))
 }
 
 export async function ensureFonts(): Promise<string[]> {
@@ -238,7 +312,11 @@ export async function ensureFonts(): Promise<string[]> {
 
 /** Leave the app, unless there are changes to save and the answer is Cancel. */
 export async function quit(): Promise<void> {
-  if (await guard()) await getCurrentWindow().destroy()
+  if (overlayKind() === 'ask') return // asking already
+  if (!(await guard())) return
+  await saving.catch(() => {})
+  if (configTimer) await saveConfig()
+  await getCurrentWindow().destroy()
 }
 
 /** A folder with the home folder written as ~. */

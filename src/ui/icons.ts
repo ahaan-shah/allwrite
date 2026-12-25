@@ -3,7 +3,7 @@
 import {
   Bold, CaseSensitive, Check, ChevronDown, ChevronRight, ChevronUp, Code, Command, Ellipsis, Eye, FilePlus, FileText, FolderOpen, Hash, Heading, History,
   Image, Italic, Keyboard, Link, List, ListOrdered, ListTodo, Maximize, Minus, Pilcrow, Plus, Redo2, Regex, Replace, RotateCcw, Save, SaveAll,
-  Search, Settings, SquareCode, Strikethrough, Table, TableOfContents, TextQuote, Type, Undo2, WholeWord, X, createElement,
+  Search, Settings, SquareCode, SunMoon, Strikethrough, Table, TableOfContents, TextQuote, Type, Undo2, WholeWord, X, createElement,
 } from 'lucide'
 
 const ICONS = {
@@ -11,7 +11,7 @@ const ICONS = {
   bold: Bold, italic: Italic, strike: Strikethrough, code: Code, link: Link, heading: Heading, text: Pilcrow,
   list: List, ordered: ListOrdered, task: ListTodo, quote: TextQuote, codeblock: SquareCode, table: Table, image: Image, rule: Minus,
   outline: TableOfContents, search: Search, replace: Replace, source: Eye, focus: Maximize, numbers: Hash, font: Type,
-  palette: Command, keyboard: Keyboard, settings: Settings, menu: Ellipsis, plus: Plus, minus: Minus,
+  palette: Command, colors: SunMoon, keyboard: Keyboard, settings: Settings, menu: Ellipsis, plus: Plus, minus: Minus,
   check: Check, close: X, up: ChevronUp, down: ChevronDown, right: ChevronRight, case: CaseSensitive, word: WholeWord, regex: Regex,
 } as const
 

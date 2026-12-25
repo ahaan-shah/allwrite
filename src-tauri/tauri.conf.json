@@ -24,7 +24,10 @@
       "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https: http: data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
-        "scope": []
+        "scope": {
+          "allow": [],
+          "requireLiteralLeadingDot": false
+        }
       }
     }
   },
