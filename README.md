@@ -26,7 +26,8 @@ colours live. It was made for Hyprland, and runs on any Linux desktop.
 **Write in the rendered page.**
 - `# Headings`, **bold**, *italic*, ~~strikethrough~~, `inline code` and links are styled in place, and their markers disappear.
 - Step onto a line and its Markdown comes back, dimmed, so you can edit it. Step off and it's drawn again.
-- Bullets, numbered lists, clickable task checkboxes, quotes, horizontal rules, fenced code blocks with syntax highlighting, and GFM tables.
+- Bullets, numbered lists, clickable task checkboxes, quotes, horizontal rules, fenced code blocks with syntax highlighting, and GFM tables, nested in any order.
+- Lists keep one text column per level: wrapped rows start under the text, and markers hang to the left of it. `Tab`, `Shift Tab`, `Enter` and `Backspace` move items and keep the numbers right.
 - `Ctrl E` switches to source mode and shows the raw text of the whole file.
 - allwrite never reformats your document. It only changes how the text is drawn, and what's saved is exactly what you typed.
 
@@ -35,12 +36,13 @@ colours live. It was made for Hyprland, and runs on any Linux desktop.
 **Images inline.**
 - Local images (relative or absolute paths) and remote ones are shown right in the note.
 - Paste a screenshot or drag in a file and it's saved next to your note, in `assets/`, with the link written for you. `Ctrl Shift V` reads the system clipboard directly (`wl-paste` on Wayland, `xclip` on X11).
-- A broken path shows a small "image not found" placeholder instead of breaking the page.
+- A picture that can't be shown leaves a small note with its path instead of breaking the page.
 
 **Your colours, live.** allwrite reads pywal's `colors.json` and recolours the
 moment your wallpaper changes, with no restart. Without pywal it follows your
 desktop's light or dark preference and accent colour through the XDG portal.
-A contrast check keeps text readable on any palette.
+A contrast check keeps text readable on any palette. Prefer it fixed? Set
+**Colors** to Light or Dark in the settings.
 
 **Every action in one place.** All actions live in a single command
 registry, so the top bar buttons, keyboard shortcuts and the command palette
@@ -74,13 +76,14 @@ Mono are the defaults.
 
 **Safe with your files.**
 - Saves are atomic: allwrite writes a temporary file, then renames it over the original.
-- If another program changes the file, allwrite reloads it quietly when you have no unsaved edits, and otherwise asks whether to reload or keep yours.
+- If another program changes the file, allwrite reloads it quietly when you have no unsaved edits, and otherwise asks whether to reload or keep yours. It never saves over a change you haven't seen, also not with autosave on.
+- Line endings, a byte order mark, permissions and links stay as they were, and a save that fails says so and keeps your text.
 - It asks before closing with unsaved changes. Autosave is optional and off by default.
 
 **Everything else.** Find and replace, go to heading (`Ctrl Shift O`), go to
-line, focus mode that hides the bars, zoom, optional line numbers for prose,
-a word / character / reading-time count, and a keyboard shortcut sheet
-(`Ctrl /`).
+line, focus mode that hides everything but the page (`Esc` leaves it), zoom,
+optional line numbers for prose, a word count (rest on it for characters and reading time), one small menu
+(`F10`), and a keyboard shortcut sheet (`Ctrl /`).
 
 ## Install
 
@@ -136,6 +139,8 @@ cd allwrite/packaging && makepkg -si
 | Keys | Does |
 |---|---|
 | `Ctrl N` · `Ctrl O` · `Ctrl S` · `Ctrl Shift S` | New · open · save · save as |
+| `Ctrl Shift R` | Recent files |
+| `F10` | Menu |
 | `Ctrl P` | Command palette |
 | `Ctrl ,` | Settings |
 | `Ctrl /` | All shortcuts |
@@ -144,11 +149,12 @@ cd allwrite/packaging && makepkg -si
 | `Ctrl 1` – `Ctrl 3` · `Ctrl 0` | Heading 1–3 · normal text |
 | `Ctrl K` · `Ctrl Shift I` | Insert link · insert image |
 | `Ctrl Shift 8` · `Ctrl Shift 7` · `Ctrl Shift T` · `Ctrl Shift .` | Bullet list · numbered list · task list · quote |
+| `Tab` · `Shift Tab` in a list | One level deeper · back |
 | `Ctrl Alt C` | Code block |
 | `Ctrl Shift V` | Paste image from the system clipboard |
 | `Ctrl Shift O` · `Ctrl Alt G` | Go to heading · go to line |
 | `Ctrl E` | Source mode |
-| `Ctrl Shift F` | Focus mode |
+| `Ctrl Shift F` | Focus mode (`Esc` leaves it) |
 | `Ctrl Alt L` | Line numbers |
 | `Ctrl =` · `Ctrl -` · `Ctrl Shift 0` | Zoom in · out · reset |
 | `Ctrl Z` · `Ctrl Shift Z` | Undo · redo |
@@ -179,6 +185,7 @@ line_height = 1.6
 column_width = 72        # characters
 
 [app]
+mode = "system"          # "light" or "dark" to fix the colours
 autosave = false
 remote_images = true     # false: never fetch images from the web
 line_numbers = false     # for Markdown and text; code files always have them

@@ -6,7 +6,7 @@ import { type EditorState, type Range, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
 import type { Tree } from '@lezer/common'
 import { eachBlock } from './blocks'
-import { ImageWidget, imageCtx } from './images'
+import { ImageWidget, imageCtx, releaseImages } from './images'
 
 export type Align = '' | 'left' | 'center' | 'right'
 
@@ -118,6 +118,10 @@ export class TableWidget extends WidgetType {
       view.focus()
     })
     return wrap
+  }
+
+  destroy(dom: HTMLElement): void {
+    releaseImages(dom)
   }
 
   ignoreEvent(e: Event): boolean {

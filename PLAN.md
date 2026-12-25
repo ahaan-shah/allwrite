@@ -109,9 +109,9 @@ and applies decorations:
 | `# Heading` | `#` hidden, large heading style | `#` shown, dimmed |
 | `**bold**`, `*italic*`, `~~strike~~`, `` `code` `` | markers hidden, text styled | markers shown, dimmed |
 | `[text](url)` | only "text" shown, styled as a link (Ctrl+click opens) | full syntax shown |
-| `- item` / `1. item` | bullet widget / number | raw shown |
-| `- [ ] task` | clickable checkbox (toggles the text) | raw shown |
-| `> quote` | left bar + indent | `>` shown |
+| `- item` / `1. item` | bullet widget / number, in one text column per level | raw shown when the cursor is at the marker; the text never moves |
+| `- [ ] task` | clickable checkbox (toggles the text) | raw shown when the cursor is at the box |
+| `> quote` | left bar + indent | `>` shown when the cursor is at it, in the space of the bar |
 | `---` | horizontal rule widget | raw shown |
 | ```` ```lang ```` fences | rounded code block, fences dimmed, code highlighted | fence shown |
 | `![alt](img.png)` | **image rendered** (see 5.2) | syntax shown **and** image stays visible below |
@@ -164,11 +164,14 @@ and the command palette all call the same command, so they can't drift apart.
 | Link / Image | `Ctrl+K` / `Ctrl+Shift+I` | ✓ |
 | Bullet list / Task list / Quote | `Ctrl+Shift+8` / `Ctrl+Shift+T` / `Ctrl+Shift+.` | ✓ |
 | Toggle source mode | `Ctrl+E` | ✓ |
-| Focus mode (hide bars) | `Ctrl+Shift+F` | ✓ |
+| Focus mode (only the page; Esc leaves) | `Ctrl+Shift+F` | ✓ |
+| Menu | `F10` | ✓ |
+| Recent files | `Ctrl+Shift+R` | ✓ |
 | Zoom in / out / reset | `Ctrl+=` / `Ctrl+-` / `Ctrl+Shift+0` | — |
 | Quit (asks if unsaved) | `Ctrl+Q` | — |
 
 ### 5.6 UI (sleek and minimal)
+*Redesigned 2026-12 as the sibling of docview: one top bar with the title in a pill (word count and position in it), a rounded page below, one menu, and no status bar. `styles.css` is the reference; the list below is the first design.*
 - **No window decorations** (Hyprland tiles it anyway).
 - **Slim top bar** (~32 px): filename + unsaved dot on the left. Icon buttons on the right
   (open, save, B / I / H / link / image, source mode, palette, settings). It fades while typing and comes back on mouse move.

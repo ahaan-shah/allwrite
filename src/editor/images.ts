@@ -50,6 +50,14 @@ export function resolveImage(url: string, docDir: string, allowRemote = true): I
 /** Sizes of pictures seen before, so one that scrolls back into view takes its room at once. */
 const sizes = new Map<string, [number, number]>()
 
+/** Lets go of pictures that left the page. Else each stays decoded in memory until the next garbage collection. */
+export function releaseImages(dom: HTMLElement): void {
+  for (const img of dom.querySelectorAll('img')) {
+    img.onload = img.onerror = null
+    img.removeAttribute('src')
+  }
+}
+
 export class ImageWidget extends WidgetType {
   constructor(readonly url: string, readonly alt: string, readonly dir: string, readonly remote: boolean) {
     super()
@@ -95,13 +103,17 @@ export class ImageWidget extends WidgetType {
       if (ref.inDocDir) img.src = convertFileSrc(path)
       else
         invoke('allow_image', { path }).then(
-          () => (img.src = convertFileSrc(path)),
+          () => img.onload && (img.src = convertFileSrc(path)), // unless it was let go meanwhile
           () => fail(`Cannot show ${this.url}`),
         )
     } else {
       img.src = ref.src
     }
     return wrap
+  }
+
+  destroy(dom: HTMLElement): void {
+    releaseImages(dom)
   }
 
   ignoreEvent(): boolean {

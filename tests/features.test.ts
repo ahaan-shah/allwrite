@@ -3,7 +3,7 @@ import { EditorState } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { describe, expect, it } from 'vitest'
 import { insertBlock, insertCodeBlock, orderedLine } from '../src/editor/format'
-import { imagePaths } from '../src/editor/images'
+import { imagePaths, releaseImages } from '../src/editor/images'
 import { buildDecorations } from '../src/editor/livePreview'
 import { parseTable, renderInline, splitRow, tableDecorations } from '../src/editor/tables'
 
@@ -94,5 +94,13 @@ describe('pasted paths', () => {
     expect(imagePaths('/tmp/a.jpg\n/tmp/b.webp')).toEqual(['/tmp/a.jpg', '/tmp/b.webp'])
     expect(imagePaths('/tmp/a.txt')).toEqual([])
     expect(imagePaths('hello world.png')).toEqual([])
+  })
+})
+
+describe('pictures that scroll away', () => {
+  it('are let go at once, without a message about it', () => {
+    const img = { onload: () => {}, onerror: () => {}, gone: '', removeAttribute(name: string) { this.gone = name } }
+    releaseImages({ querySelectorAll: () => [img] } as unknown as HTMLElement)
+    expect([img.onload, img.onerror, img.gone]).toEqual([null, null, 'src'])
   })
 })

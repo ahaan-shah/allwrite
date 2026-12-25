@@ -26,11 +26,17 @@ The user works on this machine while sessions run. **Never open the app on their
 npm run build                      # typecheck + bundle frontend into dist/
 npm test                           # vitest (tests/*.test.ts)
 (cd src-tauri && cargo test --release)
+tests/harness/in-app.py caret|ui   # tests in the real app on workspace 9: cursor walk, menus / colors / focus mode
+tests/harness/safety.py            # file safety in the real app, byte for byte (own folders)
+tests/harness/load.py [binary ...] # 10,000 lines and 200 pictures: times, memory, idle CPU, builds side by side
+scripts/shoot-ws9.py out-prefix    # pictures of the real app, page by page (--file --size --theme --config --js)
 npx tauri build --no-bundle        # release binary: src-tauri/target/release/allwrite (embeds dist/)
 npx tauri dev                      # dev mode with hot reload (opens a window)
 scripts/measure.sh                 # PSS of a running allwrite + its WebKit processes
 scripts/install.sh [--default]     # per-user install into ~/.local
 ```
+
+`npm run` / `npx` exit with 220 and no message on this machine unless `npm_config_script_shell=/usr/bin/bash` is set; `node_modules/.bin/tsc`, `vitest`, `vite` work directly.
 
 Reuse the release profile for tests (`cargo test --release`) so the dependency build is shared.
 
@@ -40,21 +46,27 @@ Reuse the release profile for tests (`cargo test --release`) so the dependency b
 src/                 frontend
   main.ts            bootstrap, global key handler, backend events, drag-drop, close guard
   actions.ts         all command definitions      commands.ts  registry      keymap.ts  combo strings + overrides
-  doc.ts             open/save/reload, dirty state, config updates           state.ts   shared state + event bus
+  doc.ts             open/save/reload, conflicts, autosave, quit, config     state.ts   shared state + event bus
+  text.ts            line endings, smallest difference between two texts     stats.ts   word count
   theme.ts           palette -> CSS variables, contrast check                fonts.ts   font slots -> CSS variables
   editor/setup.ts    CodeMirror extensions per mode (markdown | text | code), highlight style, chrome theme
   editor/livePreview.ts   the core: buildDecorations(state, visibleRanges) + ViewPlugin
   editor/images.ts   image widget, path resolution, paste helpers   widgets.ts  bullet / hr / checkbox / fence label
-  editor/tables.ts   GFM table widget
+  editor/tables.ts   GFM table widget                               headings.ts, blocks.ts  heading list, syntax-tree helpers
+  editor/lists.ts    Enter / Backspace / Tab in lists: renumber and re-indent in one undoable change
   editor/format.ts   bold, headings, lists...                   languages.ts  mode by file name, lazy language load
-  ui/                topbar, statusbar, palette (also the generic picker), settings, shortcuts, overlay (modal/banner/toast), icons
+  editor/direction.ts     right-to-left lines                   frontMatter.ts  YAML block at the top of a note
+  editor/noHtml.ts   stands in for lang-html inside lang-markdown (see vite.config.ts; saves 160 KB of startup JS)
+  ui/                topbar, menu, palette (also the generic picker), find, settings, shortcuts, tooltip, overlay (panels/notice/toast), icons
 src-tauri/src/
   main.rs            Tauri commands, watcher thread, lean env + WebKit tuning, snapshot/eval dev hooks
   gpu_guard.rs       keeps WebKit from waking a suspended GPU (exports __open_2, see build.rs)
-  files.rs           read, atomic write, image import, recent files
+  doc.rs             the open file: open, save, check; refuses to save over a change nobody has seen
+  files.rs           read, atomic write (keeps permissions, owner, links, BOM), image import, recent files
   theme.rs           pywal -> portal -> built-in palette        config.rs  config.toml        fonts.rs  fc-list
   clipboard.rs       system clipboard image via wl-paste / xclip
-tests/               vitest; tests/harness/ is the headless preview mock
+tests/               vitest; tests/harness/ has the headless preview mock, the real-app tests and the notes they use
+  harness/kitchen/   the kitchen-sink note with its pictures: can be copied anywhere; pictures from make-kitchen-images.sh
 packaging/           .desktop + PKGBUILD
 install.sh           release installer (curl | sh); scripts/install.sh installs a local build
 .github/workflows/   ci.yml (tests), release.yml (tag -> GitHub release)
@@ -80,7 +92,11 @@ docs/screenshots/    README images
 - Line numbers: setting `[app] line_numbers` (Settings, `Ctrl+Alt+L`) for Markdown / text, beside the centered column; code files always have them. Heading rows get `gl-hN` gutter classes so numbers line up with big headings. `#editor` has `isolation: isolate` because CodeMirror's gutter z-index would cover overlays.
 - Keyboard shortcut cheat sheet: `Ctrl+/` (`ui/shortcuts.ts`), built from the registry plus a short list of CodeMirror's own keys. Not `Ctrl+K`, which is Insert link. Note `Ctrl+/` replaces CodeMirror's toggle-comment in code files.
 - No "Start writing…" placeholder in empty documents (removed at the user's request).
-- No hanging indent for wrapped list items yet. Tables render as an HTML table widget (`editor/tables.ts`, a StateField because block widgets cannot come from a ViewPlugin) and show raw when the cursor is inside.
+- Lists and quotes: each visible line gets a path such as "LQL" (list item / quote); the line's indent and bars come from it, and everything before the text sits in a `.cm-li-box` of zero net width that grows to the left. So the text column depends only on the nesting, never on the marker, and showing the raw marker moves nothing. `in-app.py caret` checks exactly that.
+- Interface: docview's design language (sibling app). Panels never leave a lit row behind: one handler decides which row has `.on`, menus and pickers have no `:hover` styling.
+- Colors: `[app] mode` = system / light / dark (settings, palette). Light / dark use pywal's palette when it has that lightness, else the built-in one.
+- The cursor blinks 8 times after the last key and then stays on: a blinking cursor repaints forever (about 1.7% CPU).
+- Tables render as an HTML table widget (`editor/tables.ts`, a StateField because block widgets cannot come from a ViewPlugin) and show raw when the cursor is inside.
 - Headings default to the text color (theme slot `heading = "foreground"`), drawn a step brighter as `--strong`; set `[theme] heading = "color6"` for the old teal.
 - Image paste: the page's clipboard data is used when WebKit exposes it; when a paste carries no text at all, the async `paste_image` command reads the system clipboard with `wl-paste` (xclip on X11). `Ctrl+Shift+V` forces that path. Pasting into an untitled document asks where to save it first.
 
