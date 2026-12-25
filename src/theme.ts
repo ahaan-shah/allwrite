@@ -47,35 +47,53 @@ export function ensureContrast(color: string, bg: string, min: number): string {
   return target
 }
 
+/** Colors for the interface and the text, by CSS variable. The layers are docview's: the window is the
+ *  plain background, cards stand a step off it, popovers a step more. Every share is mixed opaque, so
+ *  layers never add up and WebKit never has to blend. */
 export function computeVars(t: Theme): Record<string, string> {
   const bg = t.bg
   const fg = ensureContrast(t.fg, bg, 7)
   const accent = ensureContrast(t.accent, bg, 4.5)
-  const dark = luminance(bg) < 0.5
+  const edge = luminance(bg) < 0.5 ? '#ffffff' : '#000000'
   // Headings and bold text sit a step brighter (darker on light themes) than body text.
-  const strong = mix(fg, dark ? '#ffffff' : '#000000', 0.35)
+  const bright = mix(fg, edge, 0.35)
+  const card = mix(bg, fg, 0.06)
+  const pop = mix(bg, fg, 0.11)
+  const muted = ensureContrast(ensureContrast(t.muted, bg, 3.2), card, 4)
   const vars: Record<string, string> = {
-    '--bg': bg,
+    '--ground': bg,
+    '--card': card,
+    '--pop': pop,
+    '--well': mix(card, fg, 0.08),
+    '--hover': mix(card, fg, 0.07),
+    '--pop-hover': mix(pop, fg, 0.13),
+    '--button': mix(pop, fg, 0.12),
+    '--chosen': mix(card, fg, 0.24),
+    '--focus-row': mix(pop, accent, 0.3),
+    '--edge': mix(pop, fg, 0.16),
+    '--line': mix(card, fg, 0.1),
     '--fg': fg,
-    '--cursor': ensureContrast(t.cursor, bg, 3),
-    '--muted': ensureContrast(t.muted, bg, 3.2),
+    '--bright': bright,
+    '--muted': muted,
+    '--faint': mix(card, fg, 0.34),
     '--accent': accent,
-    '--heading': t.heading.toLowerCase() === t.fg.toLowerCase() ? strong : ensureContrast(t.heading, bg, 4.5),
-    '--strong': strong,
-    '--code-bg': mix(bg, fg, 0.06),
-    '--hover': mix(bg, fg, 0.1),
-    '--border': mix(bg, fg, 0.14),
-    '--panel': mix(bg, fg, 0.035),
-    '--shadow': dark ? 'rgb(0 0 0 / 0.45)' : 'rgb(0 0 0 / 0.14)',
-    '--selection': mix(bg, accent, 0.32),
+    // The text sits on the card, so its colors are checked against the card.
+    '--link': ensureContrast(accent, card, 4.5),
+    '--link-line': mix(card, accent, 0.45),
+    '--heading': t.heading.toLowerCase() === t.fg.toLowerCase() ? bright : ensureContrast(t.heading, card, 4.5),
+    '--cursor': ensureContrast(t.cursor, card, 3),
+    '--selection': mix(card, accent, 0.32),
+    '--quote': mix(card, fg, 0.78),
+    '--punct': mix(card, fg, 0.7),
+    '--match': mix(card, ensureContrast(t.colors[3] ?? accent, card, 4.5), 0.32),
+    '--match-now': mix(card, accent, 0.6),
   }
-  for (let i = 1; i <= 6; i++) vars[`--c${i}`] = ensureContrast(t.colors[i] ?? fg, bg, 4.5)
+  for (let i = 1; i <= 6; i++) vars[`--c${i}`] = ensureContrast(t.colors[i] ?? fg, card, 4.5)
   return vars
 }
 
 export function applyTheme(t: Theme): void {
   const root = document.documentElement
   for (const [k, v] of Object.entries(computeVars(t))) root.style.setProperty(k, v)
-  root.style.colorScheme = t.dark ? 'dark' : 'light'
-  root.dataset.themeSource = t.source
+  root.style.colorScheme = luminance(t.bg) < 0.5 ? 'dark' : 'light'
 }

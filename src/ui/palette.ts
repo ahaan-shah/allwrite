@@ -3,11 +3,16 @@
 import { all } from '../commands'
 import { keysFor } from '../keymap'
 import { app } from '../state'
+import { h } from './dom'
+import { icon } from './icons'
 import { openOverlay } from './overlay'
 
 export interface Item {
   label: string
   hint?: string
+  icon?: string
+  /** Indentation level (headings). */
+  depth?: number
   run: () => unknown
 }
 
@@ -39,79 +44,79 @@ export function filterItems<T extends { label: string }>(items: T[], query: stri
     .map((x) => x.item)
 }
 
-export function openPicker(items: Item[], placeholder: string, opts: { limit?: number } = {}): void {
-  const box = document.createElement('div')
-  box.className = 'palette'
-  const input = document.createElement('input')
-  input.type = 'text'
-  input.placeholder = placeholder
+interface PickerOptions {
+  limit?: number
+  /** Row to start on. */
+  start?: number
+  onClose?: () => void
+}
+
+/** Returns a function that adds rows that were not ready yet when the picker opened. */
+export function openPicker(kind: string, items: Item[], hint: string, opts: PickerOptions = {}): (more: Item[]) => void {
+  const input = h('input')
+  input.placeholder = hint
   input.spellcheck = false
-  const list = document.createElement('div')
-  list.className = 'palette-list'
-  box.append(input, list)
+  const list = h('div', 'list')
+  const close = openOverlay(kind, h('div', 'picker', h('div', 'picker-top', icon('search', 17), input), list), opts.onClose)
 
   let shown: Item[] = []
-  let active = 0
-  const close = openOverlay(box)
-
-  const choose = (item: Item | undefined) => {
+  let rows: HTMLElement[] = []
+  let at = 0
+  const choose = (i: number) => {
+    const item = shown[i]
     if (!item) return
     close()
     item.run()
   }
-  const setActive = (i: number) => {
-    list.children[active]?.classList.remove('active')
-    active = Math.max(0, Math.min(shown.length - 1, i))
-    const el = list.children[active] as HTMLElement | undefined
-    el?.classList.add('active')
-    el?.scrollIntoView({ block: 'nearest' })
+  const light = (i: number, scroll = true) => {
+    rows[at]?.classList.remove('on')
+    at = i
+    rows[at]?.classList.add('on')
+    if (scroll) rows[at]?.scrollIntoView({ block: 'nearest' })
   }
-  const render = () => {
+  const render = (start = 0) => {
     shown = filterItems(items, input.value, opts.limit)
-    list.replaceChildren(
-      ...shown.map((item, i) => {
-        const row = document.createElement('div')
-        row.className = 'palette-item'
-        const label = document.createElement('span')
-        label.textContent = item.label
-        row.appendChild(label)
-        if (item.hint) {
-          const hint = document.createElement('kbd')
-          hint.textContent = item.hint
-          row.appendChild(hint)
-        }
-        row.onmousedown = (e) => {
-          e.preventDefault()
-          choose(shown[i])
-        }
-        return row
-      }),
-    )
-    if (!shown.length) {
-      const empty = document.createElement('div')
-      empty.className = 'palette-empty'
-      empty.textContent = 'No matches'
-      list.appendChild(empty)
-    }
-    active = 0
-    setActive(0)
+    // Labels line up, whether or not their row has an icon.
+    const icons = items.some((i) => i.icon)
+    rows = shown.map((item) => {
+      const row = h('div', 'row', icons && icon(item.icon ?? '', 16), h('span', 'label', item.label), h('span', 'hint', item.hint))
+      if (item.depth) row.style.paddingLeft = `${12 + Math.min(item.depth, 8) * 16}px`
+      return row
+    })
+    list.replaceChildren(...(rows.length ? rows : [h('div', 'none', 'Nothing matches')]))
+    light(Math.min(start, Math.max(0, rows.length - 1)))
   }
 
-  input.addEventListener('input', render)
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) (e.preventDefault(), setActive(active + 1))
-    else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) (e.preventDefault(), setActive(active - 1))
-    else if (e.key === 'PageDown') (e.preventDefault(), setActive(active + 8))
-    else if (e.key === 'PageUp') (e.preventDefault(), setActive(active - 8))
-    else if (e.key === 'Enter') (e.preventDefault(), choose(shown[active]))
-  })
-  render()
+  const rowAt = (e: Event) => rows.indexOf((e.target as HTMLElement).closest<HTMLElement>('.row')!)
+  // Only a real move picks a row: the list scrolling under a still pointer does not.
+  list.onmousemove = (e) => {
+    if (!e.movementX && !e.movementY) return
+    const i = rowAt(e)
+    if (i >= 0 && i !== at) light(i, false)
+  }
+  list.onmousedown = (e) => e.preventDefault() // the focus stays in the field
+  list.onclick = (e) => choose(rowAt(e))
+  input.oninput = () => render()
+  input.onkeydown = (e) => {
+    const n = rows.length
+    const step = { ArrowDown: 1, ArrowUp: -1, Tab: e.shiftKey ? -1 : 1, PageDown: 8, PageUp: -8 }[e.key]
+    if (step && n) light(Math.abs(step) === 1 ? (at + step + n) % n : Math.max(0, Math.min(n - 1, at + step)))
+    else if (e.key === 'Enter' && !e.isComposing) choose(at)
+    else if (!step) return
+    e.preventDefault()
+  }
+  render(opts.start)
   input.focus()
+  return (more) => {
+    if (!input.isConnected) return
+    items = [...items, ...more]
+    render(at)
+  }
 }
 
-export function openPalette(extra: Item[] = []): void {
-  const items: Item[] = all()
-    .filter((c) => !c.hidden)
-    .map((c) => ({ label: c.label, hint: keysFor(c, app.config.keys), run: c.run }))
-  openPicker([...items, ...extra], 'Type a command…')
+export function openPalette(): (more: Item[]) => void {
+  const items = all()
+    .filter((c) => !c.hidden && (c.enabled?.() ?? true))
+    .map((c) => ({ label: c.label, hint: keysFor(c, app.config.keys), icon: c.icon, run: c.run }))
+  return openPicker('palette', items, 'Type a command')
 }

@@ -1,99 +1,132 @@
-// Modal layer (palette, settings, confirm), the file-changed banner, and toasts.
+// The layer above the document: one dialog, picker or menu at a time, plus the notice row and toasts.
 
 import { app } from '../state'
+import { h } from './dom'
 
-const overlay = () => document.getElementById('overlay')!
-let closeCurrent: (() => void) | null = null
+interface Current {
+  kind: string
+  close: () => void
+}
+let current: Current | null = null
+const layer = () => document.getElementById('overlay')!
 
-export function overlayOpen(): boolean {
-  return closeCurrent !== null
+/** What is open ('palette', 'settings', 'menu', 'ask', ...), or '' when nothing is. */
+export function overlayKind(): string {
+  return current?.kind ?? ''
 }
 
-/** Show `el` in the modal layer. Escape or a click on the backdrop closes it. */
-export function openOverlay(el: HTMLElement, onClose?: () => void): () => void {
+/** Show `el` above the document. Escape or a click beside it closes it. Menus do not dim the page. */
+export function openOverlay(kind: string, el: HTMLElement, onClose?: () => void): () => void {
   closeOverlay()
-  const root = overlay()
+  const root = layer()
+  el.classList.add('panel')
   root.replaceChildren(el)
+  root.dataset.place = el.classList[0]
   root.hidden = false
-  const close = () => {
-    if (closeCurrent !== close) return
-    closeCurrent = null
-    root.hidden = true
-    root.replaceChildren()
-    onClose?.()
-    app.view?.focus()
+  // Nothing behind the panel can be focused, clicked or typed into.
+  document.getElementById('app')!.inert = true
+  const me: Current = {
+    kind,
+    close: () => {
+      if (current !== me) return
+      current = null
+      root.hidden = true
+      root.replaceChildren()
+      document.getElementById('app')!.inert = false
+      app.view?.focus()
+      onClose?.()
+    },
   }
-  closeCurrent = close
-  return close
+  current = me
+  return me.close
 }
 
 export function closeOverlay(): void {
-  closeCurrent?.()
+  current?.close()
 }
 
 export function initOverlay(): void {
-  const root = overlay()
+  const root = layer()
   root.addEventListener('mousedown', (e) => {
-    if (e.target === root) closeOverlay()
+    if (e.target !== root) return
+    e.preventDefault()
+    closeOverlay()
   })
-  root.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      closeOverlay()
-    }
-  })
+  // On the document: a click on empty panel space can leave nothing focused.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !current) return
+    e.preventDefault()
+    e.stopPropagation()
+    closeOverlay()
+  }, true)
 }
 
-function button(label: string, primary = false): HTMLButtonElement {
-  const b = document.createElement('button')
-  b.className = primary ? 'btn primary' : 'btn'
-  b.textContent = label
+export function pillButton(label: string, onClick: () => void, primary = false): HTMLButtonElement {
+  const b = h('button', primary ? 'pill-btn primary' : 'pill-btn', label)
+  b.type = 'button'
+  b.onclick = onClick
   return b
 }
 
 /** Ask with a set of buttons; resolves to the chosen value, or null when dismissed. */
 export function ask<T extends string>(message: string, choices: Array<{ label: string; value: T; primary?: boolean }>): Promise<T | null> {
   return new Promise((resolve) => {
-    const box = document.createElement('div')
-    box.className = 'dialog'
-    const p = document.createElement('p')
-    p.textContent = message
-    const row = document.createElement('div')
-    row.className = 'dialog-buttons'
     let result: T | null = null
-    const close = openOverlay(box, () => resolve(result))
+    const buttons = h('div', 'dialog-buttons')
+    const close = openOverlay('ask', h('div', 'dialog', h('p', '', message), buttons), () => resolve(result))
     for (const c of choices) {
-      const b = button(c.label, c.primary)
-      b.onclick = () => {
-        result = c.value
-        close()
-      }
-      row.appendChild(b)
+      buttons.append(
+        pillButton(c.label, () => {
+          result = c.value
+          close()
+        }, c.primary),
+      )
     }
-    box.append(p, row)
-    ;(row.querySelector('.primary') as HTMLElement | null)?.focus()
+    buttons.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+      if (!step) return
+      const all = [...buttons.children] as HTMLElement[]
+      all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length].focus()
+    })
+    buttons.querySelector<HTMLElement>('.primary')?.focus()
   })
 }
 
-export function showBanner(message: string, actions: Array<{ label: string; run: () => void }>): void {
-  const el = document.getElementById('banner')!
-  const text = document.createElement('span')
-  text.textContent = message
-  el.replaceChildren(text)
-  for (const a of actions) {
-    const b = button(a.label)
-    b.onclick = () => {
-      hideBanner()
-      a.run()
+/** Ask for one line of text; resolves to null when dismissed. */
+export function prompt(message: string, hint: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    let result: string | null = null
+    const input = h('input', 'field')
+    input.placeholder = hint
+    input.spellcheck = false
+    const close = openOverlay('prompt', h('div', 'dialog', h('p', '', message), input), () => resolve(result))
+    input.onkeydown = (e) => {
+      if (e.key !== 'Enter') return
+      e.preventDefault()
+      result = input.value
+      close()
     }
-    el.appendChild(b)
-  }
+    input.focus()
+  })
+}
+
+/** A row between the top bar and the document, for things that need an answer but do not block. */
+export function showNotice(message: string, actions: Array<{ label: string; run: () => void }>): void {
+  const el = document.getElementById('notice')!
+  el.replaceChildren(
+    h('span', '', message),
+    ...actions.map((a) =>
+      pillButton(a.label, () => {
+        hideNotice()
+        a.run()
+      }),
+    ),
+  )
   el.hidden = false
 }
 
-export function hideBanner(): void {
-  document.getElementById('banner')!.hidden = true
+export function hideNotice(): void {
+  document.getElementById('notice')!.hidden = true
 }
 
 let toastTimer = 0
@@ -102,5 +135,5 @@ export function toast(message: string): void {
   el.textContent = message
   el.hidden = false
   clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => (el.hidden = true), 3500)
+  toastTimer = window.setTimeout(() => (el.hidden = true), Math.max(1800, message.length * 55))
 }

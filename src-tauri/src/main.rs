@@ -75,6 +75,7 @@ struct Init {
     config: config::Config,
     theme: theme::Theme,
     file: Option<files::OpenedFile>,
+    home: String,
     error: Option<String>,
 }
 
@@ -90,7 +91,8 @@ fn init(app: AppHandle, state: State<AppState>) -> Init {
     };
     // Take the config in its own statement: the guard must drop before current_theme locks again.
     let config = state.config.lock().unwrap().clone();
-    Init { config, theme: current_theme(&state), file, error }
+    let home = dirs::home_dir().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+    Init { config, theme: current_theme(&state), file, home, error }
 }
 
 #[tauri::command]

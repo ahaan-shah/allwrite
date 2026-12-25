@@ -9,6 +9,7 @@ import { Compartment, EditorState, type Extension, RangeSet, StateField } from '
 import { EditorView, GutterMarker, drawSelection, gutterLineClass, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers, type ViewUpdate } from '@codemirror/view'
 import { tags as t } from '@lezer/highlight'
 import type { Mode } from '../types'
+import { findPanel } from '../ui/find'
 import { languages, loadLanguage } from './languages'
 import { livePreview } from './livePreview'
 import { tables } from './tables'
@@ -16,13 +17,13 @@ import { tables } from './tables'
 // Colors are CSS variables, so a palette change needs no editor reconfiguration.
 const highlight = HighlightStyle.define([
   { tag: t.heading, fontWeight: '700', color: 'var(--heading)' },
-  { tag: t.strong, fontWeight: '700', color: 'var(--strong)' },
+  { tag: t.strong, fontWeight: '700', color: 'var(--bright)' },
   { tag: t.emphasis, fontStyle: 'italic' },
   { tag: t.strikethrough, textDecoration: 'line-through' },
-  { tag: t.link, color: 'var(--accent)' },
+  { tag: t.link, color: 'var(--link)' },
   { tag: t.url, color: 'var(--muted)' },
   { tag: t.monospace, fontFamily: 'var(--font-code)', fontSize: '0.9em' },
-  { tag: t.quote, color: 'var(--quote-fg)' },
+  { tag: t.quote, color: 'var(--quote)' },
   { tag: [t.processingInstruction, t.contentSeparator, t.meta], color: 'var(--muted)' },
   { tag: t.labelName, color: 'var(--muted)' },
   { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: 'var(--muted)', fontStyle: 'italic' },
@@ -43,21 +44,21 @@ const chrome = EditorView.theme({
   '.cm-content': { caretColor: 'var(--cursor)', padding: '40px 0 45vh' },
   '.cm-line': { padding: '0 28px' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--cursor)', borderLeftWidth: '2px' },
-  '.cm-selectionBackground': { backgroundColor: 'var(--hover)' },
+  '.cm-selectionBackground': { backgroundColor: 'var(--well)' },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': { backgroundColor: 'var(--selection)' },
-  '.cm-selectionMatch': { backgroundColor: 'var(--hover)' },
-  '.cm-searchMatch': { backgroundColor: 'color-mix(in srgb, var(--c3) 30%, transparent)', outline: 'none', borderRadius: '2px' },
-  '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'color-mix(in srgb, var(--accent) 55%, transparent)' },
+  '.cm-selectionMatch': { backgroundColor: 'var(--well)' },
+  '.cm-searchMatch': { backgroundColor: 'var(--match)', outline: 'none', borderRadius: '3px' },
+  '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'var(--match-now)', color: 'var(--bright)' },
   '.cm-activeLine': { backgroundColor: 'transparent' },
   '.cm-gutters': { backgroundColor: 'transparent', color: 'var(--muted)', border: 'none', fontFamily: 'var(--font-code)', fontSize: '0.85em' },
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--fg)' },
   '.cm-lineNumbers .cm-gutterElement': { padding: '0 10px 0 16px' },
-  '.cm-panels': { backgroundColor: 'var(--panel)', color: 'var(--fg)' },
-  '.cm-panels.cm-panels-top': { borderBottom: '1px solid var(--border)' },
-  '.cm-panels.cm-panels-bottom': { borderTop: '1px solid var(--border)' },
-  '.cm-matchingBracket, .cm-nonmatchingBracket': { backgroundColor: 'var(--hover)', outline: 'none' },
-  '.cm-tooltip': { backgroundColor: 'var(--panel)', border: '1px solid var(--border)', borderRadius: '8px', color: 'var(--fg)' },
-  '.cm-gotoLine': { fontFamily: 'var(--font-text)' },
+  // The find bar floats over the corner; the editor still scrolls matches clear of it.
+  '.cm-panels.cm-panels-top': {
+    position: 'absolute', top: '12px', right: '12px', left: 'auto', width: 'min(440px, calc(100% - 24px))',
+    backgroundColor: 'var(--pop)', color: 'var(--fg)', border: '1px solid var(--edge)', borderRadius: '20px',
+  },
+  '.cm-matchingBracket, .cm-nonmatchingBracket': { backgroundColor: 'var(--chosen)', outline: 'none' },
 })
 
 const modeC = new Compartment()
@@ -166,7 +167,7 @@ export function showDocument(view: EditorView, o: DocOptions): void {
         history(),
         drawSelection(),
         EditorState.allowMultipleSelections.of(true),
-        search({ top: true }),
+        search({ top: true, createPanel: findPanel }),
         highlightSelectionMatches({ minSelectionLength: 2 }),
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
         syntaxHighlighting(highlight),

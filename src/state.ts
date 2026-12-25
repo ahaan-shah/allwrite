@@ -23,6 +23,9 @@ export const app = {
   saved: null as Text | null,
   sourceMode: false,
   fonts: null as string[] | null,
+  /** Words in the document, or -1 when they still have to be counted. */
+  words: -1,
+  home: '',
 }
 
 type Topic = 'doc' | 'config' | 'cursor' | 'mode'

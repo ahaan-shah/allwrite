@@ -5,30 +5,35 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { addImage, onPaste, openUrl, registerActions } from './actions'
-import { all, run } from './commands'
-import { guard, onEditorUpdate, onFileChanged, openFile, showFile } from './doc'
+import { all, get, run } from './commands'
+import { onEditorUpdate, onFileChanged, openFile, quit, showFile } from './doc'
 import { createEditor } from './editor/setup'
 import { applyFonts } from './fonts'
 import { buildKeymap, comboFromEvent } from './keymap'
 import { app, on } from './state'
 import { applyTheme } from './theme'
 import type { Config, OpenedFile, Theme } from './types'
-import { closeOverlay, initOverlay, overlayOpen, toast } from './ui/overlay'
-import { initStatusbar } from './ui/statusbar'
+import { closeOverlay, initOverlay, overlayKind, toast } from './ui/overlay'
+import { initTooltips } from './ui/tooltip'
 import { initTopbar } from './ui/topbar'
 
 interface Init {
   config: Config
   theme: Theme
   file: OpenedFile | null
+  home: string
   error: string | null
 }
+
+/** Commands that open a panel. */
+const PANELS = ['palette', 'settings', 'shortcuts', 'menu', 'open-recent', 'outline']
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i
 
 async function main(): Promise<void> {
   const init = await invoke<Init>('init')
   app.config = init.config
+  app.home = init.home
   applyTheme(init.theme)
   applyFonts(app.config.font)
 
@@ -41,7 +46,7 @@ async function main(): Promise<void> {
   ;(window as unknown as { allwrite: typeof app }).allwrite = app // handle for debugging and the test harness
   initOverlay()
   initTopbar()
-  initStatusbar()
+  initTooltips()
   showFile(init.file)
   if (init.error) toast(init.error)
 
@@ -54,16 +59,18 @@ async function main(): Promise<void> {
       const combo = comboFromEvent(e)
       const id = combo && keymap.get(combo)
       if (!id) return
-      if (overlayOpen()) {
-        // While a panel is open, its own toggle key closes it; other bindings wait.
-        if (id === 'palette' || id === 'settings' || id === 'shortcuts') {
-          e.preventDefault()
-          closeOverlay()
-        }
+      const open = overlayKind()
+      if (open) {
+        // A panel's own key closes it, another panel's key switches to that one; the rest wait.
+        if (!PANELS.includes(id) || open === 'ask' || open === 'prompt') return
+        e.preventDefault()
+        e.stopPropagation()
+        if (open === id) closeOverlay()
+        else run(id)
         return
       }
-      // Undo/redo inside a plain text field (e.g. the find box) is the field's own.
-      if ((id === 'undo' || id === 'redo') && (e.target as HTMLElement).closest?.('input, textarea')) return
+      // Editing keys inside a plain field (the find bar) are the field's own.
+      if (get(id)?.edits && (e.target as HTMLElement).closest?.('input')) return
       e.preventDefault()
       e.stopPropagation()
       run(id)
@@ -71,10 +78,27 @@ async function main(): Promise<void> {
     true,
   )
 
-  // Bars fade while typing and come back when the mouse moves.
-  window.addEventListener('mousemove', () => {
-    if (document.body.classList.contains('typing')) document.body.classList.remove('typing')
+  // Escape leaves focus mode when nothing else (find, several cursors) had a use for it.
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented && document.body.classList.contains('focus-mode')) run('focus')
   })
+  // A scroll bar shows while its list moves, and for a moment after.
+  let rest = 0
+  let moving: Element | null = null
+  const still = () => {
+    moving?.classList.remove('scrolling')
+    moving = null
+  }
+  document.addEventListener('scroll', (e) => {
+    if (!(e.target instanceof Element)) return
+    if (moving !== e.target) {
+      still()
+      moving = e.target
+      moving.classList.add('scrolling')
+    }
+    clearTimeout(rest)
+    rest = window.setTimeout(still, 900)
+  }, { capture: true, passive: true })
   window.addEventListener('contextmenu', (e) => {
     if (!(e.target as HTMLElement).closest?.('.cm-content, input')) e.preventDefault()
   })
@@ -86,9 +110,8 @@ async function main(): Promise<void> {
   await listen<Theme>('theme-changed', (e) => applyTheme(e.payload))
   await listen<string>('file-changed', (e) => onFileChanged(e.payload))
   await win.onCloseRequested(async (e) => {
-    if (!app.doc.dirty) return
     e.preventDefault()
-    if (await guard()) await win.destroy()
+    await quit()
   })
   await getCurrentWebview().onDragDropEvent((e) => {
     if (e.payload.type !== 'drop') return

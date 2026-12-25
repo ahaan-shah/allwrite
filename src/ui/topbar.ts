@@ -1,121 +1,122 @@
-// Slim top bar: undo/redo + filename + unsaved dot on the left, command buttons on the right.
+// Top bar: undo / redo, the document's name in a pill with its word count and cursor position, then a few commands.
 
+import { redoDepth, undoDepth } from '@codemirror/commands'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { get, run } from '../commands'
+import { homeShort } from '../doc'
 import { keysFor } from '../keymap'
+import { countWords, readingTime } from '../stats'
 import { app, on } from '../state'
-import { icon } from './icons'
+import { h, iconButton } from './dom'
 
-// '|' is a separator; the 'fmt' group only shows for Markdown files.
-const LEFT: Array<{ group: string; ids: string[] }> = [{ group: 'history', ids: ['undo', 'redo'] }]
-const LAYOUT: Array<{ group: string; ids: string[] }> = [
-  { group: 'file', ids: ['new', 'open', 'save'] },
-  { group: 'fmt', ids: ['heading', 'bold', 'italic', 'strike', 'code', 'link'] },
-  { group: 'block', ids: ['bullet', 'ordered', 'task', 'quote', 'codeblock', 'table', 'image'] },
-  { group: 'view', ids: ['outline', 'find', 'source', 'focus'] },
-  { group: 'app', ids: ['palette', 'settings'] },
-]
+const LEFT = ['undo', 'redo']
+const FORMAT = ['heading', 'bold', 'italic', 'link', 'format']
+const RIGHT = ['find', 'source', 'menu']
 
 export function initTopbar(): void {
-  const bar = document.getElementById('topbar')!
-  const title = document.createElement('div')
-  title.className = 'title'
-  title.setAttribute('data-tauri-drag-region', '')
-  const dot = document.createElement('span')
-  dot.className = 'dirty-dot'
-  const name = document.createElement('span')
-  name.className = 'filename'
-  name.setAttribute('data-tauri-drag-region', '')
-  title.append(name, dot)
-
-  const byId = new Map<string, HTMLButtonElement>()
-  const makeBar = (layout: typeof LAYOUT): HTMLElement => {
-    const buttons = document.createElement('div')
-    buttons.className = 'buttons'
-    for (const { group, ids } of layout) {
-      const g = document.createElement('div')
-      g.className = `group group-${group}`
-      for (const id of ids) {
-        const cmd = get(id)
-        const svg = cmd?.icon ? icon(cmd.icon) : null
-        if (!cmd || !svg) continue
-        const b = document.createElement('button')
-        b.className = 'icon-btn'
+  const buttons = new Map<string, HTMLButtonElement>()
+  const group = (cls: string, ids: string[]) =>
+    h(
+      'div',
+      `group ${cls}`,
+      ...ids.map((id) => {
+        const cmd = get(id)!
+        const b = iconButton(cmd.icon!, cmd.label, () => run(id))
         b.dataset.cmd = id
-        b.appendChild(svg)
-        b.setAttribute('aria-label', cmd.label)
-        // Keep focus (and the selection) in the editor.
-        b.onmousedown = (e) => e.preventDefault()
-        b.onclick = () => run(id)
-        byId.set(id, b)
-        g.appendChild(b)
-      }
-      buttons.appendChild(g)
-    }
-    return buttons
-  }
-  const left = makeBar(LEFT)
-  left.classList.add('left')
-  bar.append(left, title, makeBar(LAYOUT))
-  initTooltips(bar)
+        buttons.set(id, b)
+        return b
+      }),
+    )
 
-  const tooltips = () => {
-    for (const [id, b] of byId) {
+  // Where you are: folder and name.
+  const dir = h('bdi')
+  const folder = h('span', 'folder', dir)
+  const name = h('span', 'name')
+  const dot = h('button', 'dot')
+  dot.setAttribute('aria-label', 'Unsaved changes')
+  dot.onclick = (e) => {
+    e.stopPropagation()
+    run('save')
+  }
+  const flag = h('span', 'flag')
+  const words = h('span', 'words')
+  const pos = h('button', 'pos')
+  pos.onclick = (e) => {
+    e.stopPropagation()
+    run('goto-line')
+  }
+  const pill = h('div', 'pill', h('span', 'where', folder, name, dot), flag, words, pos)
+  // A click opens recent files; a drag moves the window.
+  let press: MouseEvent | null = null
+  pill.onmousedown = (e) => {
+    e.preventDefault()
+    press = e.button === 0 && !(e.target as HTMLElement).closest('button') ? e : null
+  }
+  pill.onmousemove = (e) => {
+    if (!press || Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) < 5) return
+    press = null
+    void getCurrentWindow().startDragging()
+  }
+  pill.onmouseup = () => {
+    if (press) run('open-recent')
+    press = null
+  }
+  pill.onmouseleave = () => (press = null)
+
+  document.getElementById('topbar')!.append(group('history', LEFT), pill, group('format', FORMAT), group('', RIGHT))
+
+  const set = (el: HTMLElement, text: string) => {
+    if (el.textContent !== text) el.textContent = text
+  }
+  const showDoc = () => {
+    const d = app.doc
+    set(dir, homeShort(d.dir))
+    folder.hidden = !d.path
+    set(name, d.name)
+    pill.dataset.tip = d.path ? d.path : ''
+    dot.hidden = !d.dirty
+    set(flag, d.readonly ? 'Read-only' : '')
+    document.body.dataset.mode = d.mode
+  }
+  const showWords = () => {
+    const doc = app.view.state.doc
+    if (app.doc.mode === 'code') {
+      set(words, `${doc.lines.toLocaleString()} ${doc.lines === 1 ? 'line' : 'lines'}`)
+      words.dataset.tip = `${doc.length.toLocaleString()} characters`
+      return
+    }
+    const n = app.words < 0 ? (app.words = countWords(doc.toString())) : app.words
+    set(words, `${n.toLocaleString()} ${n === 1 ? 'word' : 'words'}`)
+    words.dataset.tip = `${doc.length.toLocaleString()} characters, ${readingTime(n)} to read`
+  }
+  const showCursor = () => {
+    const state = app.view.state
+    const head = state.selection.main.head
+    const line = state.doc.lineAt(head)
+    set(pos, `${line.number}:${head - line.from + 1}`)
+    buttons.get('undo')!.disabled = !undoDepth(state)
+    buttons.get('redo')!.disabled = !redoDepth(state)
+    // A huge file is counted when it opens; after that every change is counted by itself.
+    showWords()
+  }
+  const showKeys = () => {
+    for (const [id, b] of buttons) {
       const cmd = get(id)!
-      const keys = keysFor(cmd, app.config.keys)
-      b.dataset.tip = keys ? `${cmd.label.replace(/…$/, '')} (${keys})` : cmd.label
+      b.dataset.tip = cmd.label.replace(/…$/, '')
+      b.dataset.key = keysFor(cmd, app.config.keys)
     }
+    pos.dataset.tip = 'Go to line'
+    pos.dataset.key = keysFor(get('goto-line')!, app.config.keys)
+    dot.dataset.tip = 'Not saved yet. Save'
+    dot.dataset.key = keysFor(get('save')!, app.config.keys)
   }
-  const refresh = () => {
-    name.textContent = app.doc.name
-    name.classList.toggle('untitled', !app.doc.path)
-    name.dataset.tip = app.doc.path || 'Not saved yet'
-    dot.classList.toggle('on', app.doc.dirty)
-    document.body.dataset.mode = app.doc.mode
-    byId.get('source')?.classList.toggle('active', app.sourceMode)
-  }
-  on('doc', refresh)
-  on('mode', refresh)
-  on('config', tooltips)
-  tooltips()
-  refresh()
-}
-
-/** Themed tooltips for elements with data-tip (native title tooltips ignore the app theme). */
-function initTooltips(root: HTMLElement): void {
-  const tip = document.createElement('div')
-  tip.id = 'tooltip'
-  tip.hidden = true
-  document.body.appendChild(tip)
-  let timer = 0
-  let target: HTMLElement | null = null
-  const hide = () => {
-    clearTimeout(timer)
-    target = null
-    tip.hidden = true
-  }
-  const show = (el: HTMLElement) => {
-    const text = el.dataset.tip
-    if (!text || target !== el) return
-    tip.textContent = text
-    tip.hidden = false
-    const r = el.getBoundingClientRect()
-    const w = tip.offsetWidth
-    const x = Math.max(6, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 6))
-    tip.style.left = `${x}px`
-    tip.style.top = `${r.bottom + 6}px`
-  }
-  root.addEventListener('mouseover', (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-tip]')
-    if (el === target) return
-    const wasShown = !tip.hidden
-    hide()
-    if (!el) return
-    target = el
-    // Moving between buttons while a tip is up switches instantly.
-    if (wasShown) show(el)
-    else timer = window.setTimeout(() => show(el), 450)
+  on('doc', showDoc)
+  on('cursor', showCursor)
+  on('mode', () => {
+    showDoc()
+    buttons.get('source')!.classList.toggle('on', app.sourceMode)
+    showWords()
   })
-  root.addEventListener('mouseleave', hide)
-  root.addEventListener('mousedown', hide)
-  window.addEventListener('blur', hide)
+  on('config', showKeys)
+  showKeys()
 }

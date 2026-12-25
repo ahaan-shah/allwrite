@@ -1,31 +1,24 @@
 // Every user action, registered once. See commands.ts.
 
 import { redo, undo } from '@codemirror/commands'
-import { gotoLine, openSearchPanel } from '@codemirror/search'
 import { EditorView } from '@codemirror/view'
 import { invoke } from '@tauri-apps/api/core'
-import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import { register, run } from './commands'
-import { ensureFonts, guard, newFile, openFile, reloadFromDisk, save, saveAs, toggleSource, updateConfig } from './doc'
+import { type Command, register } from './commands'
+import { ensureFonts, guard, homeShort, newFile, openFile, quit, reloadFromDisk, save, saveAs, toggleSource, updateConfig } from './doc'
 import { bulletLine, headingLine, insertCodeBlock, insertLink, insertRule, insertTable, mapLines, orderedList, quoteLine, taskLine, toggleInline } from './editor/format'
+import { headings } from './editor/headings'
 import { imageExt, imageFile, imagePaths, insertImageMarkdown } from './editor/images'
 import { quickPicks } from './fonts'
 import { app } from './state'
-import { toast } from './ui/overlay'
+import { openFind } from './ui/find'
+import { FORMAT_MENU, HEADING_MENU, MAIN_MENU, openMenu } from './ui/menu'
+import { prompt, toast } from './ui/overlay'
 import { type Item, openPalette, openPicker } from './ui/palette'
 import { openSettings } from './ui/settings'
 import { openShortcuts } from './ui/shortcuts'
 
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif']
-
-function md(fn: () => void): () => void {
-  return () => {
-    if (app.doc.mode !== 'markdown') return toast('Formatting commands work in Markdown files')
-    if (app.doc.readonly) return
-    fn()
-  }
-}
 
 export function openUrl(url: string): void {
   invoke('open_url', { url }).catch((e) => toast(String(e)))
@@ -127,154 +120,157 @@ async function pickImage(): Promise<void> {
   app.view.focus()
 }
 
-export async function pickFont(slot: 'text' | 'code'): Promise<void> {
+export async function pickFont(slot: 'text' | 'code', onClose?: () => void): Promise<void> {
   const fonts = await ensureFonts()
   const quick = quickPicks(slot, fonts)
   const names = [...quick, ...fonts.filter((f) => !quick.includes(f))]
   openPicker(
+    'picker',
     names.map((name) => ({
       label: name,
-      hint: name === app.config.font[slot] ? 'current' : undefined,
+      hint: name === app.config.font[slot] ? 'In use' : undefined,
       run: () => updateConfig((c) => (c.font[slot] = name)),
     })),
-    slot === 'text' ? 'Text font…' : 'Code font…',
+    slot === 'text' ? 'Text font' : 'Code font',
+    { start: names.indexOf(app.config.font[slot]), limit: 2000, onClose },
   )
 }
 
 async function pickRecent(): Promise<void> {
   const recent = await invoke<string[]>('recent_files')
   if (!recent.length) return toast('No recent files')
-  openPicker(recent.map((p) => ({ label: p, run: () => openFile(p) })), 'Open recent…')
+  openPicker('open-recent', recent.map(recentItem), 'Open recent')
 }
 
-async function showPalette(): Promise<void> {
-  const [fonts, recent] = await Promise.all([ensureFonts(), invoke<string[]>('recent_files').catch(() => [])])
-  const extra: Item[] = []
-  for (const slot of ['text', 'code'] as const) {
-    for (const name of quickPicks(slot, fonts)) {
-      extra.push({ label: `${slot === 'text' ? 'Text' : 'Code'} font: ${name}`, run: () => updateConfig((c) => (c.font[slot] = name)) })
-    }
-  }
-  for (const p of recent) if (p !== app.doc.path) extra.push({ label: `Recent: ${p}`, run: () => openFile(p) })
-  openPalette(extra)
+function recentItem(path: string): Item {
+  const cut = path.lastIndexOf('/')
+  return { label: path.slice(cut + 1), hint: homeShort(path.slice(0, cut)), icon: 'text', run: () => openFile(path) }
 }
 
-/** Jump to a heading: a picker over every ATX / setext heading in the document. */
+/** The commands show at once; recent files and fonts join as soon as they are read. */
+function showPalette(): void {
+  const add = openPalette()
+  void invoke<string[]>('recent_files').then((recent) => add(recent.filter((p) => p !== app.doc.path).map(recentItem)), () => {})
+  void ensureFonts().then((fonts) => {
+    add(
+      (['text', 'code'] as const).flatMap((slot) =>
+        quickPicks(slot, fonts).map((name) => ({ label: `${slot === 'text' ? 'Text' : 'Code'} font: ${name}`, icon: 'font', run: () => updateConfig((c) => (c.font[slot] = name)) })),
+      ),
+    )
+  })
+}
+
+/** Jump to a heading: a picker over every heading in the document. */
 function outline(): void {
-  const doc = app.view.state.doc
+  const { state } = app.view
   const items: Item[] = []
-  let fence = false
-  for (let n = 1; n <= doc.lines; n++) {
-    const text = doc.line(n).text
-    if (/^\s{0,3}(```|~~~)/.test(text)) fence = !fence
-    if (fence) continue
-    const m = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(text)
-    let level = 0, title = ''
-    if (m) (level = m[1].length), (title = m[2])
-    else if (n > 1 && /^\s{0,3}(=+|-+)\s*$/.test(text) && doc.line(n - 1).text.trim() && !/^\s{0,3}([-*+]\s|#|>)/.test(doc.line(n - 1).text)) {
-      level = text.includes('=') ? 1 : 2
-      title = doc.line(n - 1).text.trim()
-    }
-    if (!level) continue
-    const line = m ? n : n - 1
+  let here = 0
+  for (const { level, title, from } of headings(state)) {
+    if (from <= state.selection.main.head) here = items.length
     items.push({
-      label: '\u2003'.repeat(level - 1) + (title || '(empty heading)'),
-      hint: 'H' + level,
-      run: () => {
-        const pos = doc.line(line).from
-        app.view.dispatch({ selection: { anchor: doc.line(line).to }, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 40 }) })
-      },
+      label: title || '(empty heading)',
+      depth: level - 1,
+      run: () => app.view.dispatch({ selection: { anchor: state.doc.lineAt(from).to }, effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 40 }) }),
     })
   }
   if (!items.length) return toast('No headings in this document')
-  openPicker(items, 'Go to heading…', { limit: 500 })
+  openPicker('outline', items, 'Go to heading', { limit: 2000, start: here })
+}
+
+async function gotoLine(): Promise<void> {
+  const doc = app.view.state.doc
+  const typed = await prompt(`Go to line, 1 to ${doc.lines.toLocaleString()}`, 'Line, or line:column')
+  const m = /^\s*(\d+)(?:\s*[:,]\s*(\d+))?\s*$/.exec(typed ?? '')
+  if (!m) return
+  const line = app.view.state.doc.line(Math.max(1, Math.min(app.view.state.doc.lines, Number(m[1]))))
+  const pos = Math.min(line.to, line.from + Math.max(0, Number(m[2] ?? 1) - 1))
+  app.view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
 }
 
 function zoom(delta: number): void {
   updateConfig((c) => (c.font.size = delta === 0 ? 16 : Math.max(9, Math.min(40, c.font.size + delta))))
 }
 
+/** What the toggle buttons and menus call the heading level of the cursor's line. */
+function headingLevel(): number {
+  const { doc, selection } = app.view.state
+  return /^\s{0,3}(#{1,6})(?:\s|$)/.exec(doc.lineAt(selection.main.head).text)?.[1].length ?? 0
+}
+
 export function registerActions(): void {
   const v = () => app.view
+  const inMarkdown = () => app.doc.mode === 'markdown' && !app.doc.readonly
+  /** A command that edits Markdown text: only offered there, and only with the focus in the text. */
+  const fmt = (id: string, label: string, icon: string, keys: string, fn: () => void, extra: Partial<Command> = {}): Command => ({
+    id, label, icon, keys, edits: true, enabled: inMarkdown, run: () => (inMarkdown() ? fn() : undefined), ...extra,
+  })
+  const level = (n: number) => () => mapLines(v(), (t) => headingLine(t, n))
   register(
     { id: 'new', label: 'New file', keys: 'Ctrl+N', icon: 'new', run: newFile },
     { id: 'open', label: 'Open file…', keys: 'Ctrl+O', icon: 'open', run: () => openFile() },
-    { id: 'open-recent', label: 'Open recent…', run: pickRecent },
+    { id: 'open-recent', label: 'Open recent…', keys: 'Ctrl+Shift+R', icon: 'recent', run: pickRecent },
     { id: 'save', label: 'Save', keys: 'Ctrl+S', icon: 'save', run: save },
-    { id: 'save-as', label: 'Save as…', keys: 'Ctrl+Shift+S', run: saveAs },
-    { id: 'reload', label: 'Reload from disk', run: async () => { if (await guard()) await reloadFromDisk() } },
+    { id: 'save-as', label: 'Save as…', keys: 'Ctrl+Shift+S', icon: 'saveas', run: saveAs },
+    { id: 'reload', label: 'Reload from disk', icon: 'reload', enabled: () => !!app.doc.path, run: async () => { if (await guard()) await reloadFromDisk() } },
 
-    { id: 'undo', label: 'Undo', keys: 'Ctrl+Z', icon: 'undo', run: () => undo(v()) },
-    { id: 'redo', label: 'Redo', keys: 'Ctrl+Shift+Z', icon: 'redo', run: () => redo(v()) },
+    { id: 'undo', label: 'Undo', keys: 'Ctrl+Z', icon: 'undo', edits: true, run: () => undo(v()) },
+    { id: 'redo', label: 'Redo', keys: 'Ctrl+Shift+Z', icon: 'redo', edits: true, run: () => redo(v()) },
 
-    { id: 'bold', label: 'Bold', keys: 'Ctrl+B', icon: 'bold', run: md(() => toggleInline(v(), '**')) },
-    { id: 'italic', label: 'Italic', keys: 'Ctrl+I', icon: 'italic', run: md(() => toggleInline(v(), '*')) },
-    { id: 'strike', label: 'Strikethrough', keys: 'Ctrl+Shift+X', icon: 'strike', run: md(() => toggleInline(v(), '~~')) },
-    { id: 'code', label: 'Inline code', keys: 'Ctrl+`', icon: 'code', run: md(() => toggleInline(v(), '`')) },
-    { id: 'h1', label: 'Heading 1', keys: 'Ctrl+1', run: md(() => mapLines(v(), (t) => headingLine(t, 1))) },
-    { id: 'h2', label: 'Heading 2', keys: 'Ctrl+2', run: md(() => mapLines(v(), (t) => headingLine(t, 2))) },
-    { id: 'h3', label: 'Heading 3', keys: 'Ctrl+3', run: md(() => mapLines(v(), (t) => headingLine(t, 3))) },
-    { id: 'normal', label: 'Normal text', keys: 'Ctrl+0', run: md(() => mapLines(v(), (t) => headingLine(t, 0))) },
-    {
-      id: 'heading', label: 'Heading…', icon: 'heading', hidden: true,
-      run: md(() =>
-        openPicker(
-          [['Heading 1', 'h1'], ['Heading 2', 'h2'], ['Heading 3', 'h3'], ['Normal text', 'normal']].map(([label, id]) => ({ label, run: () => run(id) })),
-          'Heading level…',
-        ),
-      ),
-    },
-    { id: 'ordered', label: 'Numbered list', keys: 'Ctrl+Shift+7', icon: 'ordered', run: md(() => orderedList(v())) },
-    { id: 'codeblock', label: 'Code block', keys: 'Ctrl+Alt+C', icon: 'codeblock', run: md(() => insertCodeBlock(v())) },
-    { id: 'table', label: 'Insert table', icon: 'table', run: md(() => insertTable(v())) },
-    { id: 'rule', label: 'Horizontal rule', run: md(() => insertRule(v())) },
-    { id: 'paste-image', label: 'Paste image from clipboard', keys: 'Ctrl+Shift+V', run: md(() => void pasteImageFromSystem(false)) },
-    { id: 'outline', label: 'Go to heading…', keys: 'Ctrl+Shift+O', icon: 'outline', run: md(outline) },
-    { id: 'goto-line', label: 'Go to line…', keys: 'Ctrl+Alt+G', run: () => gotoLine(v()) },
-    { id: 'link', label: 'Insert link', keys: 'Ctrl+K', icon: 'link', run: md(() => insertLink(v())) },
-    { id: 'image', label: 'Insert image…', keys: 'Ctrl+Shift+I', icon: 'image', run: md(() => void pickImage()) },
-    { id: 'bullet', label: 'Bullet list', keys: 'Ctrl+Shift+8', icon: 'list', run: md(() => mapLines(v(), bulletLine)) },
-    { id: 'task', label: 'Task list', keys: 'Ctrl+Shift+T', icon: 'task', run: md(() => mapLines(v(), taskLine)) },
-    { id: 'quote', label: 'Quote', keys: 'Ctrl+Shift+.', icon: 'quote', run: md(() => mapLines(v(), quoteLine)) },
+    fmt('bold', 'Bold', 'bold', 'Ctrl+B', () => toggleInline(v(), '**')),
+    fmt('italic', 'Italic', 'italic', 'Ctrl+I', () => toggleInline(v(), '*')),
+    fmt('strike', 'Strikethrough', 'strike', 'Ctrl+Shift+X', () => toggleInline(v(), '~~')),
+    fmt('code', 'Inline code', 'code', 'Ctrl+`', () => toggleInline(v(), '`')),
+    fmt('link', 'Link', 'link', 'Ctrl+K', () => insertLink(v())),
+    fmt('h1', 'Heading 1', 'heading', 'Ctrl+1', level(1), { checked: () => headingLevel() === 1 }),
+    fmt('h2', 'Heading 2', 'heading', 'Ctrl+2', level(2), { checked: () => headingLevel() === 2 }),
+    fmt('h3', 'Heading 3', 'heading', 'Ctrl+3', level(3), { checked: () => headingLevel() === 3 }),
+    fmt('normal', 'Normal text', 'text', 'Ctrl+0', level(0), { checked: () => headingLevel() === 0 }),
+    fmt('bullet', 'Bullet list', 'list', 'Ctrl+Shift+8', () => mapLines(v(), bulletLine)),
+    fmt('ordered', 'Numbered list', 'ordered', 'Ctrl+Shift+7', () => orderedList(v())),
+    fmt('task', 'Task list', 'task', 'Ctrl+Shift+T', () => mapLines(v(), taskLine)),
+    fmt('quote', 'Quote', 'quote', 'Ctrl+Shift+.', () => mapLines(v(), quoteLine)),
+    fmt('codeblock', 'Code block', 'codeblock', 'Ctrl+Alt+C', () => insertCodeBlock(v())),
+    fmt('table', 'Table', 'table', '', () => insertTable(v())),
+    fmt('image', 'Image…', 'image', 'Ctrl+Shift+I', () => void pickImage()),
+    fmt('rule', 'Horizontal line', 'rule', '', () => insertRule(v())),
+    fmt('paste-image', 'Paste image from clipboard', 'image', 'Ctrl+Shift+V', () => void pasteImageFromSystem(false)),
+    fmt('heading', 'Heading', 'heading', '', () => openMenu('heading-menu', HEADING_MENU, 'heading'), { hidden: true }),
+    fmt('format', 'Format and insert', 'plus', '', () => openMenu('format-menu', FORMAT_MENU, 'format'), { hidden: true }),
 
-    { id: 'find', label: 'Find', keys: 'Ctrl+F', icon: 'search', run: () => openSearchPanel(v()) },
+    { id: 'find', label: 'Find', keys: 'Ctrl+F', icon: 'search', run: () => openFind(v(), false) },
+    { id: 'replace', label: 'Find and replace', keys: 'Ctrl+H', icon: 'replace', run: () => openFind(v(), true) },
+    { id: 'outline', label: 'Go to heading…', keys: 'Ctrl+Shift+O', icon: 'outline', enabled: () => app.doc.mode === 'markdown', run: outline },
+    { id: 'goto-line', label: 'Go to line…', keys: 'Ctrl+Alt+G', icon: 'numbers', run: gotoLine },
+
+    { id: 'source', label: 'Show Markdown source', keys: 'Ctrl+E', icon: 'source', enabled: () => app.doc.mode === 'markdown', checked: () => app.sourceMode, run: toggleSource },
     {
-      id: 'replace', label: 'Replace', keys: 'Ctrl+H',
-      run: () => {
-        openSearchPanel(v())
-        ;(v().dom.querySelector('.cm-search input[name=replace]') as HTMLElement | null)?.focus()
-      },
-    },
-    { id: 'source', label: 'Toggle source mode', keys: 'Ctrl+E', icon: 'source', run: toggleSource },
-    {
-      id: 'focus', label: 'Toggle focus mode', keys: 'Ctrl+Shift+F', icon: 'focus',
+      id: 'focus', label: 'Focus mode', keys: 'Ctrl+Shift+F', icon: 'focus', checked: () => document.body.classList.contains('focus-mode'),
       run: () => {
         document.body.classList.toggle('focus-mode')
         v().focus()
       },
     },
-    { id: 'palette', label: 'Command palette', keys: 'Ctrl+P', icon: 'palette', hidden: true, run: showPalette },
-    { id: 'settings', label: 'Settings', keys: 'Ctrl+,', icon: 'settings', run: openSettings },
-    { id: 'text-font', label: 'Text font: choose…', run: () => pickFont('text') },
-    { id: 'code-font', label: 'Code font: choose…', run: () => pickFont('code') },
-    { id: 'zoom-in', label: 'Zoom in', keys: 'Ctrl+=', run: () => zoom(1) },
-    { id: 'zoom-out', label: 'Zoom out', keys: 'Ctrl+-', run: () => zoom(-1) },
-    { id: 'zoom-reset', label: 'Reset zoom', keys: 'Ctrl+Shift+0', run: () => zoom(0) },
     {
-      id: 'autosave', label: 'Toggle autosave',
+      id: 'line-numbers', label: 'Line numbers', keys: 'Ctrl+Alt+L', icon: 'numbers', checked: () => app.config.app.line_numbers, enabled: () => app.doc.mode !== 'code',
+      run: () => updateConfig((c) => (c.app.line_numbers = !c.app.line_numbers)),
+    },
+    { id: 'zoom-in', label: 'Larger text', keys: 'Ctrl+=', run: () => zoom(1) },
+    { id: 'zoom-out', label: 'Smaller text', keys: 'Ctrl+-', run: () => zoom(-1) },
+    { id: 'zoom-reset', label: 'Normal text size', keys: 'Ctrl+Shift+0', run: () => zoom(0) },
+    { id: 'text-font', label: 'Text font…', icon: 'font', run: () => pickFont('text') },
+    { id: 'code-font', label: 'Code font…', icon: 'font', run: () => pickFont('code') },
+    {
+      id: 'autosave', label: 'Save automatically', icon: 'save', checked: () => app.config.app.autosave,
       run: () => {
         updateConfig((c) => (c.app.autosave = !c.app.autosave))
-        toast(`Autosave ${app.config.app.autosave ? 'on' : 'off'}`)
+        toast(app.config.app.autosave ? 'Changes are saved as you type' : 'Changes are saved when you save')
       },
     },
-    {
-      id: 'line-numbers', label: 'Toggle line numbers', keys: 'Ctrl+Alt+L',
-      run: () => {
-        updateConfig((c) => (c.app.line_numbers = !c.app.line_numbers))
-        toast(app.doc.mode === 'code' ? 'Code files always show line numbers' : `Line numbers ${app.config.app.line_numbers ? 'on' : 'off'}`)
-      },
-    },
-    { id: 'shortcuts', label: 'Keyboard shortcuts', keys: 'Ctrl+/', run: openShortcuts },
-    { id: 'quit', label: 'Quit', keys: 'Ctrl+Q', run: async () => { if (await guard()) await getCurrentWindow().destroy() } },
+
+    { id: 'menu', label: 'Menu', keys: 'F10', icon: 'menu', hidden: true, run: () => openMenu('menu', MAIN_MENU, 'menu') },
+    { id: 'palette', label: 'All commands…', keys: 'Ctrl+P', icon: 'palette', hidden: true, run: showPalette },
+    { id: 'shortcuts', label: 'Keyboard shortcuts', keys: 'Ctrl+/', icon: 'keyboard', run: openShortcuts },
+    { id: 'settings', label: 'Settings', keys: 'Ctrl+,', icon: 'settings', run: openSettings },
+    { id: 'quit', label: 'Quit', keys: 'Ctrl+Q', icon: 'close', run: quit },
   )
 }

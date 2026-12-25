@@ -9,6 +9,12 @@ export interface Command {
   icon?: string
   /** Hide from the command palette. */
   hidden?: boolean
+  /** Whether it applies now; menus and the palette leave it out otherwise. */
+  enabled?: () => boolean
+  /** Shows a tick in menus. */
+  checked?: () => boolean
+  /** Changes the text at the cursor: its key does nothing while another field has the focus. */
+  edits?: boolean
   run: () => unknown
 }
 

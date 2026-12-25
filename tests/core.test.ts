@@ -7,7 +7,7 @@ import { fontStack, quickPicks } from '../src/fonts'
 import { buildKeymap, comboFromEvent, keysFor, normalizeCombo } from '../src/keymap'
 import { computeVars, contrast, ensureContrast, mix } from '../src/theme'
 import { filterItems, fuzzyScore } from '../src/ui/palette'
-import { countWords, readingTime } from '../src/ui/statusbar'
+import { countWords, readingTime } from '../src/stats'
 
 describe('command registry', () => {
   it('registers, runs and unregisters', () => {
@@ -86,7 +86,10 @@ describe('theme contrast', () => {
     expect(contrast(vars['--accent'], bg)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(vars['--muted'], bg)).toBeGreaterThanOrEqual(3.2)
     expect(contrast(vars['--c3'], bg)).toBeGreaterThanOrEqual(4.5)
-    expect(vars['--bg']).toBe(bg)
+    expect(vars['--ground']).toBe(bg)
+    // text and links are read on the card
+    expect(contrast(vars['--muted'], vars['--card'])).toBeGreaterThanOrEqual(4)
+    expect(contrast(vars['--link'], vars['--card'])).toBeGreaterThanOrEqual(4.5)
   })
 })
 
@@ -160,8 +163,7 @@ describe('misc', () => {
   it('counts words and reading time', () => {
     expect(countWords("Hello, world — it's a well-known fact. 42")).toBe(7)
     expect(countWords('')).toBe(0)
-    expect(readingTime(0)).toBe('0 min')
-    expect(readingTime(100)).toBe('< 1 min')
+    expect(readingTime(100)).toBe('under a minute')
     expect(readingTime(690)).toBe('3 min')
   })
 })

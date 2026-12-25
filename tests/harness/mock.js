@@ -1,7 +1,10 @@
 // Stand-in for the Tauri backend so the built frontend can run in a plain (headless) browser.
 // Used by scripts/preview-headless.sh. Options come from the URL hash, e.g.
 //   #file=test.md&cursor=40&keys=Ctrl+P;Ctrl+B&type=font
-// `numbers=1` turns on line numbers; `after` = combos pressed after `type`; `hover` = a top-bar command id to hover (shows its tooltip).
+// theme=light; cursor, scroll = position; keys = combos separated by ';'; type = text put in the focused field;
+// after = combos pressed after type; hover = a top-bar command id (its tooltip shows); click = command ids of
+// top-bar buttons to click; move = a CSS selector the mouse moves over; dirty=1; notice=1 (changed on disk);
+// numbers=1 = line numbers; eval = JavaScript to run at the end.
 ;(() => {
   const opts = Object.fromEntries(new URLSearchParams(location.hash.slice(1)))
   const data = window.__MOCK__
@@ -9,16 +12,17 @@
   const calls = (window.__CALLS__ = [])
   let cb = 0
   const handlers = {
-    init: () => ({ config: data.config, theme: data.theme, file: opts.file ? file(opts.file) : null, error: null }),
+    init: () => ({ config: data.config, theme: data.themes[opts.theme || 'dark'], file: opts.file ? file(opts.file) : null, home: '/home/you', error: null }),
     read_file: (a) => file(a.path.split('/').pop()),
     write_file: (a) => ({ path: a.path, name: a.path.split('/').pop(), dir: '/doc', content: '', readonly: false, exists: true }),
     list_fonts: () => ['Inter', 'JetBrains Mono', 'Noto Serif', 'Literata', 'DejaVu Sans', 'Fira Code'],
-    recent_files: () => ['/doc/test.md', '/doc/notes/todo.md'],
-    get_theme: () => data.theme,
+    recent_files: () => ['/home/you/notes/Field notes.md', '/home/you/notes/Reading list.md', '/home/you/projects/garden/README.md'],
+    get_theme: () => data.themes[opts.theme || 'dark'],
   }
+  const title = (name) => (name === 'readme.md' ? 'Field notes.md' : name)
   function file(name) {
     const content = data.files[name]
-    return { path: '/doc/' + name, name, dir: '/doc', content: content ?? '', readonly: false, exists: content !== undefined }
+    return { path: '/home/you/notes/' + title(name), name: title(name), dir: '/home/you/notes', content: content ?? '', readonly: false, exists: content !== undefined }
   }
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
@@ -28,7 +32,7 @@
       return id
     },
     unregisterCallback: () => {},
-    convertFileSrc: (path) => path, // /doc/... is served by the preview server
+    convertFileSrc: (path) => path.replace('/home/you/notes/', '/doc/'), // served by the preview server
     invoke: async (cmd, args) => {
       calls.push([cmd, args])
       return handlers[cmd] ? handlers[cmd](args || {}) : null
@@ -66,6 +70,9 @@
         const b = document.querySelector(`#topbar [data-cmd="${opts.hover}"]`)
         if (b) b.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
       }
+      for (const id of (opts.click || '').split(';').filter(Boolean)) document.querySelector(`#topbar [data-cmd="${id}"]`).click()
+      if (opts.move) document.querySelector(opts.move).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, movementY: 1 }))
+      if (opts.eval) setTimeout(() => (0, eval)(opts.eval), 200)
       if (opts.width) document.documentElement.style.width = opts.width
     }, 400)
   })

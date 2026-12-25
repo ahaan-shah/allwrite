@@ -3,6 +3,7 @@
 import { Transaction } from '@codemirror/state'
 import type { ViewUpdate } from '@codemirror/view'
 import { invoke } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import { imageCtx } from './editor/images'
 import { modeFor } from './editor/languages'
@@ -10,7 +11,8 @@ import { setLineNumbers, setLive, showDocument } from './editor/setup'
 import { applyFonts } from './fonts'
 import { app, emit } from './state'
 import type { Config, OpenedFile } from './types'
-import { ask, hideBanner, showBanner, toast } from './ui/overlay'
+import { wordDelta } from './stats'
+import { ask, hideNotice, showNotice, toast } from './ui/overlay'
 
 const LARGE = 5_000_000
 
@@ -38,7 +40,8 @@ export function showFile(f: OpenedFile | null): void {
     readonly: app.doc.readonly,
   })
   app.saved = app.view.state.doc
-  hideBanner()
+  app.words = -1
+  hideNotice()
   emit('doc')
   emit('mode')
   emit('cursor')
@@ -49,8 +52,17 @@ export function showFile(f: OpenedFile | null): void {
 
 let autosaveTimer = 0
 
+/** Dim the buttons while typing, until the mouse moves. */
+function stepBack(): void {
+  const c = document.body.classList
+  if (c.contains('typing')) return
+  c.add('typing')
+  window.addEventListener('mousemove', () => c.remove('typing'), { once: true })
+}
+
 export function onEditorUpdate(u: ViewUpdate): void {
   if (u.docChanged) {
+    if (app.words >= 0) app.words += wordDelta(u.startState.doc, u.state.doc, u.changes)
     const saved = app.saved
     const dirty = !saved || u.state.doc.length !== saved.length || !u.state.doc.eq(saved)
     if (dirty !== app.doc.dirty) {
@@ -58,7 +70,7 @@ export function onEditorUpdate(u: ViewUpdate): void {
       emit('doc')
     }
     if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) {
-      document.body.classList.add('typing')
+      stepBack()
     }
     if (dirty && app.config.app.autosave && app.doc.path && !app.doc.readonly) {
       clearTimeout(autosaveTimer)
@@ -127,7 +139,7 @@ async function writeTo(path: string): Promise<boolean> {
         refreshLive() // images now resolve against the new folder
       }
     }
-    hideBanner()
+    hideNotice()
     emit('doc')
     return true
   } catch (e) {
@@ -168,7 +180,7 @@ export async function reloadFromDisk(): Promise<void> {
     app.saved = view.state.doc
     app.doc.dirty = false
     app.doc.crlf = f.content.includes('\r\n')
-    hideBanner()
+    hideNotice()
     emit('doc')
   } catch (e) {
     toast(String(e))
@@ -179,7 +191,7 @@ export function onFileChanged(path: string): void {
   if (path !== app.doc.path) return
   if (!app.doc.dirty) void reloadFromDisk()
   else {
-    showBanner(`${app.doc.name} changed on disk.`, [
+    showNotice(`${app.doc.name} changed on disk.`, [
       { label: 'Reload', run: () => void reloadFromDisk() },
       { label: 'Keep mine', run: () => {} },
     ])
@@ -219,4 +231,14 @@ export function updateConfig(change: (c: Config) => void): void {
 export async function ensureFonts(): Promise<string[]> {
   if (!app.fonts) app.fonts = await invoke<string[]>('list_fonts').catch(() => [])
   return app.fonts
+}
+
+/** Leave the app, unless there are changes to save and the answer is Cancel. */
+export async function quit(): Promise<void> {
+  if (await guard()) await getCurrentWindow().destroy()
+}
+
+/** A folder with the home folder written as ~. */
+export function homeShort(dir: string): string {
+  return app.home && (dir + '/').startsWith(app.home + '/') ? '~' + dir.slice(app.home.length) : dir
 }
