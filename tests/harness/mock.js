@@ -14,7 +14,7 @@
   const handlers = {
     init: () => ({ config: data.config, theme: data.themes[opts.theme || 'dark'], file: opts.file ? file(opts.file) : null, home: '/home/you', error: null }),
     read_file: (a) => file(a.path.split('/').pop()),
-    write_file: (a) => ({ path: a.path, name: a.path.split('/').pop(), dir: '/doc', content: '', readonly: false, exists: true }),
+    write_file: (a) => ({ path: a.path, name: a.path.split('/').pop(), dir: '/doc', content: '', readonly: false, exists: true, bom: false }),
     list_fonts: () => ['Inter', 'JetBrains Mono', 'Noto Serif', 'Literata', 'DejaVu Sans', 'Fira Code'],
     recent_files: () => ['/home/you/notes/Field notes.md', '/home/you/notes/Reading list.md', '/home/you/projects/garden/README.md'],
     get_theme: () => data.themes[opts.theme || 'dark'],

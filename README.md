@@ -31,7 +31,7 @@ colours live. It was made for Hyprland, and runs on any Linux desktop.
 - `Ctrl E` switches to source mode and shows the raw text of the whole file.
 - allwrite never reformats your document. It only changes how the text is drawn, and what's saved is exactly what you typed.
 
-<img src="docs/screenshots/raw-on-cursor.png" alt="The cursor on a task line shows its raw Markdown while the rest stays rendered" width="900">
+<img src="docs/screenshots/raw-on-cursor.png" alt="The line with the cursor shows its raw Markdown while the rest stays rendered" width="900">
 
 **Images inline.**
 - Local images (relative or absolute paths) and remote ones are shown right in the note.
@@ -70,7 +70,7 @@ your system, plus size, line height and column width. Inter and JetBrains
 Mono are the defaults.
 
 **Light on your computer.**
-- It opens in about a third of a second.
+- It opens a note in about half a second.
 - It uses no CPU while idle: file and palette changes come from inotify and D-Bus signals, never polling.
 - Software rendering with the JIT off, so it never wakes a sleeping discrete GPU on hybrid laptops.
 

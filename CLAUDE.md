@@ -15,7 +15,7 @@ Rust + Tauri 2 (system WebKitGTK) + CodeMirror 6, plain TypeScript, no UI framew
 
 The user works on this machine while sessions run. **Never open the app on their current workspace or grab their screen.** On 2026-11-15 they allowed test launches on **Hyprland workspace 9** (they work on 1); confirm that still holds before relying on it in a new session.
 
-- `scripts/run-ws9.sh [VAR=value ...] [-- file]` starts the release build on workspace 9 without switching to it (`hl.exec_cmd(cmd, { workspace = "9 silent" })`). Hyprland here uses the Lua API (`hyprctl eval`); the old `hyprctl dispatch exec "[rules] cmd"` syntax fails.
+- `scripts/run-ws9.sh [VAR=value ...] [-- file]` starts the release build, with settings of its own, on workspace 9 without switching to it (`hl.exec_cmd(cmd, { workspace = "9 silent" })`). Hyprland here uses the Lua API (`hyprctl eval`); the old `hyprctl dispatch exec "[rules] cmd"` syntax fails.
 - Dev hooks in the real app (cost nothing when unset): `ALLWRITE_SNAPSHOT=/path/out.png` writes a PNG of the page after `ALLWRITE_SNAPSHOT_DELAY` ms (default 3000); `ALLWRITE_EVAL='<js>'` runs JS in the page halfway through that delay. `window.allwrite` is the app state (`allwrite.view` is the CodeMirror view); synthetic `keydown` events on `window` trigger commands.
 - `scripts/preview-headless.sh out.png 'file=test.md&cursor=420&keys=Ctrl+P&type=font' 900x760` renders the built frontend in headless Chromium with a mocked backend (`tests/harness/mock.js`), no window at all. Needs `npm run build`. Hash options: `file` (test.md or a file in tests/harness/), `cursor`, `scroll`, `keys` (combos separated by `;`), `type`, `after` (combos pressed after `type`), `hover` (top-bar command id; shows its tooltip), `numbers=1` (line numbers on). Chromium is not WebKit: it did not catch the lazy-image bug below.
 - Always `pkill -x allwrite` when done and check `hyprctl activeworkspace` is still the user's.
@@ -77,6 +77,7 @@ docs/screenshots/    README images
 
 - **Non-async Tauri commands run on the GTK main thread.** A blocked or deadlocked command freezes the window. Never hold a `Mutex` guard across a call that locks again; note that a guard created inside a struct literal or call expression lives until the end of that whole statement (this caused a startup hang once, in `init`).
 - The watcher ignores our own saves by comparing content hashes (`Doc.hash`), so set the hash before writing.
+- Every `<img>` a widget made must be let go in its `destroy()` (`releaseImages`): otherwise pictures stay decoded until garbage collection.
 - Live preview only walks `view.visibleRanges`. Each decoration carries `spec.kind` so tests can assert on it. The image widget is identical whether the syntax is hidden or shown, so the image does not reload when the cursor enters.
 - Editor colors are CSS variables inside the CodeMirror theme and highlight style, so a palette change is just `applyTheme()`; no editor reconfiguration.
 - CodeMirror's base theme beats plain stylesheet rules for its own classes; put those overrides in the `chrome` theme in `editor/setup.ts`, and keep `styles.css` for our own classes.
@@ -95,21 +96,28 @@ docs/screenshots/    README images
 - Lists and quotes: each visible line gets a path such as "LQL" (list item / quote); the line's indent and bars come from it, and everything before the text sits in a `.cm-li-box` of zero net width that grows to the left. So the text column depends only on the nesting, never on the marker, and showing the raw marker moves nothing. `in-app.py caret` checks exactly that.
 - Interface: docview's design language (sibling app). Panels never leave a lit row behind: one handler decides which row has `.on`, menus and pickers have no `:hover` styling.
 - Colors: `[app] mode` = system / light / dark (settings, palette). Light / dark use pywal's palette when it has that lightness, else the built-in one.
-- The cursor blinks 8 times after the last key and then stays on: a blinking cursor repaints forever (about 1.7% CPU).
+- The cursor blinks 8 times after the last key and then stays on: a blinking cursor repaints forever (about 2% CPU).
 - Tables render as an HTML table widget (`editor/tables.ts`, a StateField because block widgets cannot come from a ViewPlugin) and show raw when the cursor is inside.
 - Headings default to the text color (theme slot `heading = "foreground"`), drawn a step brighter as `--strong`; set `[theme] heading = "color6"` for the old teal.
 - Image paste: the page's clipboard data is used when WebKit exposes it; when a paste carries no text at all, the async `paste_image` command reads the system clipboard with `wl-paste` (xclip on X11). `Ctrl+Shift+V` forces that path. Pasting into an untitled document asks where to save it first.
 
-## Memory and startup (measured 2026-11-15, 1426x761 window at scale 2, test.md)
+## Memory and speed (measured 2026-12-25)
 
-| Configuration | Total PSS |
-|---|---|
-| Tauri defaults | ~300 MB |
-| Current build (lean env in `main.rs`) | **~170-180 MB** (allwrite ~50, WebKitWebProcess ~100, WebKitNetworkProcess ~20) |
+Before = the build before the redesign. Medians of 4 runs, builds taking turns, 1434x772 window at scale 2. PSS varies by about 2 MB between runs.
 
-Cold start to titled window: ~330 ms. Idle CPU: 3 ticks in 20 s.
+| | Before | Now |
+|---|---|---|
+| Total PSS, small note (allwrite ~77, WebKitWebProcess ~106, WebKitNetworkProcess ~21) | 204 MB | 205 MB |
+| Window with its file open | 554 ms | 517 ms |
+| Idle CPU, cursor in the window | 0.45 s in 20 s | 0-0.01 s |
+| One letter in a 4,700-line note | 43 ms | 25 ms |
+| 50,000 characters pasted / replace all in that note | 104 / 326 ms | 72 / 297 ms |
+| PSS after scrolling past 200 pictures, at its highest | ~750 MB | ~300 MB |
 
-**The sub-100 MB goal is not met and is not reachable on WebKitGTK**: what remains is WebKit/JSC code pages (~75 MB), two full-window software backing stores at scale 2 (~35-40 MB) and heaps. PLAN.md section 3 says to revisit the stack above 150 MB; that decision is the user's (the alternative it names is native GTK4, ~50 MB).
+`tests/harness/load.py old-binary new-binary` repeats the heavy part. In a 10,000-line note one letter takes 65 ms at the top and about 240 ms at the end: the Markdown parser goes over its list of blocks on every change.
+The baseline JIT alone (`JSC_useJIT=1 JSC_useDFGJIT=0`) would make typing about 3.6 times faster for 7-10 MB; not taken, memory comes first.
+
+**The sub-100 MB goal is not met and is not reachable on WebKitGTK**: what remains is WebKit/JSC code pages (~75 MB), two full-window software backing stores at scale 2 (~35-40 MB) and heaps. PLAN.md section 3 says to revisit the stack above 150 MB; that decision is the user's (the alternative it names is native GTK4, ~50 MB; docview, native Qt, takes ~75 MB).
 
 What the lean setup does (`LEAN_ENV` + `gpu_guard.rs`; `ALLWRITE_GPU=1` turns all of it off):
 - Software rendering, no EGL: otherwise both processes load the NVIDIA + Mesa/LLVM driver stacks (~80 MB).
@@ -119,8 +127,9 @@ What the lean setup does (`LEAN_ENV` + `gpu_guard.rs`; `ALLWRITE_GPU=1` turns al
 
 ## Status
 
-Phases 1-5 of PLAN.md are implemented. Verified in the real WebKitGTK app on 2026-11-15: rendering, local / absolute / remote images, external-change reload, save through IPC (atomic write, no false "changed on disk"), palette with key hints, font listing, recent files, startup time, idle CPU, RAM.
-**Not yet exercised in the real app:** native open/save dialogs, image paste (incl. the wl-paste fallback, 2026-11-16) and drag-drop, table widget clicks, pywal live recolor (needs a wallpaper change), portal fallback, autosave, close-with-unsaved prompt.
+Phases 1-5 of PLAN.md are implemented; redesigned as docview's sibling in 2026-12.
+Verified in the real WebKitGTK app on 2026-12-25: every part of the kitchen-sink note (dark, light, narrow, large text, source view, focus mode), lists and quotes while the cursor walks through, clicks on letters, file safety (38 cases in `safety.py`), pywal live recolor, Light / Dark / System, menus and Escape, closing with unsaved changes, autosave, load test.
+**Not yet exercised in the real app:** native open/save dialogs, a real drag-drop, image paste from the system clipboard, the portal fallback, recovery when WebKit's web process crashes.
 
 Known WebKitGTK quirks: `loading="lazy"` images never loaded, so image widgets load eagerly. The user's AT-SPI registry fails to start (harmless warnings on stderr).
 
