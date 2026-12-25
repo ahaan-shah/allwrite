@@ -99,7 +99,7 @@ export function openSettings(): void {
     font('Text font', 'text'),
     font('Code font', 'code'),
     stepper('Text size', () => c().font.size, (v) => updateConfig((x) => (x.font.size = v)), 1, 9, 40),
-    stepper('Line height', () => c().font.line_height, (v) => updateConfig((x) => (x.font.line_height = v)), 0.1, 1, 3, (v) => v.toFixed(v * 10 % 1 ? 2 : 1)),
+    stepper('Line height', () => c().font.line_height, (v) => updateConfig((x) => (x.font.line_height = v)), 0.1, 1, 3, (v) => v.toFixed(Math.round(v * 100) % 10 ? 2 : 1)),
     stepper('Column width', () => c().font.column_width, (v) => updateConfig((x) => (x.font.column_width = v)), 4, 32, 200),
     choice('Colors', [{ label: 'System', value: 'system' }, { label: 'Light', value: 'light' }, { label: 'Dark', value: 'dark' }], () => c().app.mode, (v) => updateConfig((x) => (x.app.mode = v))),
     toggle('Line numbers', () => c().app.line_numbers, (v) => updateConfig((x) => (x.app.line_numbers = v))),
