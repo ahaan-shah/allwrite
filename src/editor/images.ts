@@ -47,6 +47,9 @@ export function resolveImage(url: string, docDir: string, allowRemote = true): I
   return { kind: 'local', path, inDocDir: path.startsWith(docDir.replace(/\/$/, '') + '/') }
 }
 
+/** Sizes of pictures seen before, so one that scrolls back into view takes its room at once. */
+const sizes = new Map<string, [number, number]>()
+
 export class ImageWidget extends WidgetType {
   constructor(readonly url: string, readonly alt: string, readonly dir: string, readonly remote: boolean) {
     super()
@@ -67,8 +70,8 @@ export class ImageWidget extends WidgetType {
       view.requestMeasure()
     }
     const ref = resolveImage(this.url, this.dir, this.remote)
-    if (ref.kind === 'none') return fail(`image not found: ${this.url || '(no path)'}`), wrap
-    if (ref.kind === 'blocked') return fail('remote images are turned off'), wrap
+    if (ref.kind === 'none') return fail(this.url ? `Cannot show ${this.url}` : 'Picture without an address'), wrap
+    if (ref.kind === 'blocked') return fail('Images from the web are turned off'), wrap
 
     const img = document.createElement('img')
     // No loading="lazy": WebKitGTK was seen never to start those loads. CodeMirror only
@@ -76,8 +79,16 @@ export class ImageWidget extends WidgetType {
     img.decoding = 'async'
     img.alt = this.alt
     img.draggable = false
-    img.onload = () => view.requestMeasure()
-    img.onerror = () => fail(`image not found: ${this.url}`)
+    const known = sizes.get(this.dir + this.url)
+    if (known) [img.width, img.height] = known
+    img.onload = () => {
+      if (!known && img.naturalWidth) {
+        if (sizes.size > 2000) sizes.clear()
+        sizes.set(this.dir + this.url, [img.naturalWidth, img.naturalHeight])
+      }
+      view.requestMeasure()
+    }
+    img.onerror = () => fail(`Cannot show ${this.url}`)
     wrap.appendChild(img)
     if (ref.kind === 'local') {
       const path = ref.path
@@ -85,7 +96,7 @@ export class ImageWidget extends WidgetType {
       else
         invoke('allow_image', { path }).then(
           () => (img.src = convertFileSrc(path)),
-          () => fail(`image not found: ${this.url}`),
+          () => fail(`Cannot show ${this.url}`),
         )
     } else {
       img.src = ref.src

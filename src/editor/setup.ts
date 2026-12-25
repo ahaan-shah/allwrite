@@ -11,6 +11,7 @@ import { styleTags, tags as t } from '@lezer/highlight'
 import type { Mode } from '../types'
 import { findPanel } from '../ui/find'
 import { eachBlock } from './blocks'
+import { frontMatter } from './frontMatter'
 import { languages, loadLanguage } from './languages'
 import { listKeymap } from './lists'
 import { livePreview } from './livePreview'
@@ -134,13 +135,14 @@ const markdownSupport = markdown({
   htmlTagLanguage: noHtml,
   completeHTMLTags: false,
   addKeymap: false, // listKeymap instead
-  extensions: { props: [styleTags({ 'HTMLBlock HTMLTag': t.meta })] },
+  extensions: [{ props: [styleTags({ 'HTMLBlock HTMLTag': t.meta })] }, frontMatter],
 })
 
 function modeExtensions(mode: Mode, live: boolean): Extension {
   if (mode === 'markdown') {
     return [
       markdownSupport,
+      EditorView.perLineTextDirection.of(true),
       Prec.high(keymap.of(listKeymap)),
       EditorView.lineWrapping,
       EditorView.editorAttributes.of({ class: live ? 'mode-prose mode-live' : 'mode-prose mode-source' }),

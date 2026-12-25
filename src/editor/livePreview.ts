@@ -2,7 +2,7 @@
 // Only the visible part of the document is walked.
 
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language'
-import { type EditorState, type Range, countColumn } from '@codemirror/state'
+import type { EditorState, Range } from '@codemirror/state'
 import { Decoration, type DecorationSet, type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 import { ImageWidget, imageCtx } from './images'
@@ -13,7 +13,8 @@ const bulletDecos = [0, 1, 2].map((level) => Decoration.replace({ widget: new Bu
 const escaped = Decoration.mark({ class: 'cm-escaped', kind: 'escaped' })
 const hrDeco = Decoration.replace({ widget: new HrWidget(), kind: 'hr' })
 const inlineCode = Decoration.mark({ class: 'cm-inline-code', kind: 'code' })
-// The marker of a list line sits in a box as wide as the line's indent, so text starts at one column per level.
+// What stands before the text of a line in a list or quote (indent, quote marks, list marker) sits in a box
+// of no net width, so text starts at one column per level and stays there whatever the box shows.
 const boxNum = Decoration.mark({ class: 'cm-li-box cm-list-num', kind: 'num' })
 const boxRaw = Decoration.mark({ class: 'cm-li-box', kind: 'indent' })
 const boxCheck = [false, true].map((on) => Decoration.replace({ widget: new CheckboxWidget(on, true), kind: 'checkbox' }))
@@ -27,34 +28,43 @@ function lineDeco(cls: string): Decoration {
   return d
 }
 
-/** Indent of a list line. `hang`: its first row starts back at the edge, for the box. */
-const listLines = new Map<string, Decoration>()
-function listLine(level: number, cls: string): Decoration {
-  const key = level + cls
-  let d = listLines.get(key)
-  if (!d) listLines.set(key, (d = Decoration.line({ class: cls, attributes: { style: `--li:${level}` }, kind: 'list', level })))
+/** The indent of a line and the bars of the quotes it is in. `path`: its containers from the outside in, "L" a list
+ *  item and "Q" a quote. */
+const indents = new Map<string, Decoration>()
+function indent(path: string, cls: string): Decoration {
+  const key = path + cls
+  let d = indents.get(key)
+  if (d) return d
+  const width = (p: string) => `calc(${p.split('L').length - 1} * var(--step) + ${p.split('Q').length - 1} * var(--quote-step))`
+  const bars = [...path].flatMap((c, i) => (c === 'Q' ? [`linear-gradient(var(--chosen), var(--chosen)) ${width(path.slice(0, i))} 0 / 3px 100% no-repeat`] : []))
+  const style = `--x: ${width(path)}` + (bars.length ? `; --bars: ${bars.join(', ')}` : '')
+  d = Decoration.line({ class: cls + (bars.length ? ' cm-quote' : ''), attributes: { style }, kind: 'nest', path })
+  indents.set(key, d)
   return d
 }
 
 /** Blocks that hold other blocks. */
 const CONTAINERS = new Set(['BulletList', 'OrderedList', 'ListItem', 'Blockquote'])
 
-interface ListRow {
-  level: number
-  /** The marker (or the indent of a following line), from the start of the line to its text. */
+/** A line inside lists and quotes. */
+interface Row {
+  path: string
+  /** Start of the innermost container counted so far. */
+  inner: number
+  /** What stands before the text: from the start of the line to `to`. */
   from: number
   to: number
   mark: Decoration | null
-  /** The column its text starts at. */
-  col: number
-  /** 'quote': a quote inside the list item; 'code': code or a table, which keeps its own look. */
-  kind: 'text' | 'quote' | 'code'
+  /** Where the list marker starts. */
+  markAt: number
+  /** Code and tables keep their own look and start at the text column. */
+  code: boolean
 }
 
-/** Length of the leading white space of `text` up to column `col`. */
-function indentTo(text: string, col: number): number {
+/** Length of the leading white space of `text` that lies within `cols` columns. */
+function indentTo(text: string, cols: number): number {
   let i = 0
-  for (let at = 0; at < col && (text[i] === ' ' || text[i] === '\t'); i++) at = text[i] === '\t' ? at + 4 - (at % 4) : at + 1
+  for (let at = 0; at < cols && (text[i] === ' ' || text[i] === '\t'); i++) at = text[i] === '\t' ? at + 4 - (at % 4) : at + 1
   return i
 }
 
@@ -86,7 +96,7 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
     if (to > from) out.push(hideDeco.range(from, to))
   }
   const seen = visible.length > 1 ? new Set<string>() : null
-  const rows = new Map<number, ListRow>()
+  const rows = new Map<number, Row>()
   const lineSeen = new Set<string>()
   const addLine = (pos: number, cls: string) => {
     const key = pos + cls
@@ -101,47 +111,42 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
   for (const { from, to } of visible) {
     const lineNo = (pos: number) => doc.lineAt(Math.min(Math.max(pos, from), to, doc.length)).number
 
-    /** Note where the text of each visible line of a list item starts. Items inside it come later and win. */
-    const listRows = (item: SyntaxNode) => {
-      let level = 0
-      let ordered = false
-      let quotes = 0
-      for (let p = item.parent; p; p = p.parent) {
-        if (p.name === 'Blockquote') quotes++
-        else if (p.name === 'BulletList' || p.name === 'OrderedList') {
-          if (!level++) ordered = p.name === 'OrderedList'
-        }
-      }
-      const quote = new RegExp(`^(?:[ \\t]*> ?){0,${quotes}}`)
-      const first = doc.lineAt(item.from)
-      const head = first.text.slice(quotes ? quote.exec(first.text)![0].length : 0)
-      const col = countColumn(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]{0,4}/.exec(head)?.[0] ?? '', 4)
-      const last = lineNo(item.to)
-      for (let n = lineNo(item.from); n <= last; n++) {
+    /** Add a quote or list item to the rows of its visible lines. Containers inside it come later. */
+    const nest = (node: SyntaxNode, kind: 'L' | 'Q') => {
+      const first = doc.lineAt(node.from).number
+      const last = lineNo(node.to)
+      const marker = kind === 'L' ? node.firstChild : null
+      const width = marker ? marker.to - node.from + Math.min(4, Math.max(1, /^[ \t]*/.exec(doc.sliceString(marker.to, marker.to + 4))![0].length)) : 0
+      for (let n = lineNo(node.from); n <= last; n++) {
         const line = doc.line(n)
-        const start = line.from + (quotes ? quote.exec(line.text)![0].length : 0)
-        if (n !== first.number) {
-          const rest = line.text.slice(start - line.from)
-          const indent = /^[ \t]*/.exec(rest)![0].length
-          rows.set(line.from, { level, from: start, to: start + indent, mark: null, col, kind: rest[indent] === '>' ? 'quote' : 'text' })
+        let row = rows.get(line.from)
+        if (!row) rows.set(line.from, (row = { path: '', inner: -1, from: line.from, to: line.from, mark: null, markAt: 0, code: false }))
+        if (node.from <= row.inner) continue // seen in another visible range
+        row.inner = node.from
+        row.path += kind
+        const rest = line.text.slice(row.to - line.from)
+        if (kind === 'Q') {
+          row.to += /^(?:[ \t]*> ?)?/.exec(rest)![0].length
           continue
         }
-        const marker = item.firstChild
-        const task = item.getChild('Task')?.getChild('TaskMarker')
+        if (n !== first || !marker) {
+          row.to += indentTo(rest, width)
+          continue
+        }
+        const ordered = node.parent?.name === 'OrderedList'
+        const task = node.getChild('Task')?.getChild('TaskMarker')
         const boxed = task && task.to <= line.to ? task : null
-        let end = boxed ? boxed.to : marker ? marker.to : item.from
-        while (end < line.to && /[ \t]/.test(line.text[end - line.from])) end++
-        const mark = ordered ? boxNum : boxed ? boxCheck[+/x/i.test(doc.sliceString(boxed.from, boxed.to))] : bulletDecos[(level - 1) % 3]
-        rows.set(line.from, { level, from: Math.min(start, item.from), to: end, mark, col, kind: 'text' })
+        row.markAt = marker.from
+        row.to = boxed ? boxed.to : marker.to
+        while (row.to < line.to && /[ \t]/.test(line.text[row.to - line.from])) row.to++
+        const level = row.path.split('L').length - 2
+        row.mark = ordered ? boxNum : boxed ? boxCheck[+/x/i.test(doc.sliceString(boxed.from, boxed.to))] : bulletDecos[level % 3]
       }
     }
-    /** Code and tables in a list keep their own look, but start at its text column. */
     const codeRows = (node: Span) => {
       for (let n = lineNo(node.from); n <= lineNo(node.to); n++) {
         const row = rows.get(doc.line(n).from)
-        if (!row) return
-        row.kind = 'code'
-        if (!row.mark) row.to = row.from + indentTo(doc.sliceString(row.from, row.to), row.col)
+        if (row) row.code = true
       }
     }
 
@@ -189,25 +194,21 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
           case 'SetextHeading1':
           case 'SetextHeading2': {
             const mark = ref.node.getChild('HeaderMark')
+            const first = doc.lineAt(ref.from).number
             const lastText = mark ? doc.lineAt(mark.from).number - 1 : doc.lineAt(ref.to).number
-            for (let n = doc.lineAt(ref.from).number; n <= lastText; n++) {
-              addLine(doc.line(n).from, `cm-h cm-h${name.endsWith('1') ? 1 : 2}`)
+            for (let n = first; n <= lastText; n++) {
+              addLine(doc.line(n).from, `cm-h cm-h${name.endsWith('1') ? 1 : 2}${n > first ? ' cm-h-more' : ''}`)
             }
+            if (mark && !touches(ref.from, ref.to)) hide(mark.from, mark.to)
             return
           }
 
           case 'Blockquote':
-            blockLines(ref, 'cm-quote', false)
-            return
-
-          case 'QuoteMark':
-            if (!lineActive(ref.from)) {
-              hide(ref.from, doc.sliceString(ref.to, ref.to + 1) === ' ' ? ref.to + 1 : ref.to)
-            }
+            nest(ref.node, 'Q')
             return
 
           case 'ListItem':
-            listRows(ref.node)
+            nest(ref.node, 'L')
             return
 
           case 'Task': {
@@ -269,8 +270,14 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
             return
 
           case 'InlineCode': {
-            const marks = children(ref.node, 'CodeMark')
-            if (!touches(ref.from, ref.to)) for (const m of marks) hide(m.from, m.to)
+            if (!touches(ref.from, ref.to)) {
+              const [a, b] = children(ref.node, 'CodeMark')
+              // "`` a ` b ``": one space on each side belongs to the marks.
+              const text = b ? doc.sliceString(a.to, b.from) : ''
+              const pad = /^ .*\S.* $/.test(text) ? 1 : 0
+              hide(a.from, a.to + pad)
+              if (b) hide(b.from - pad, b.to)
+            }
             out.push(inlineCode.range(ref.from, ref.to))
             return
           }
@@ -281,6 +288,14 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
               if (ref.to > ref.from + 1) out.push(escaped.range(ref.from + 1, ref.to))
             }
             return
+
+          case 'HardBreak':
+            if (doc.sliceString(ref.from, ref.from + 1) === '\\' && !lineActive(ref.from)) hide(ref.from, ref.from + 1)
+            return
+
+          case 'FrontMatter':
+            blockLines(ref, 'cm-codeblock', true)
+            return false
 
           case 'Link': {
             const marks = children(ref.node, 'LinkMark')
@@ -331,15 +346,18 @@ export function buildDecorations(state: EditorState, visible: readonly Span[]): 
       },
     })
   }
-  for (const [pos, row] of rows) {
-    const { from, to, mark } = row
-    if (row.kind === 'quote') {
-      out.push(listLine(row.level, 'cm-li-quote').range(pos))
-      if (!touches(from, to)) hide(from, to)
-      continue
-    }
-    out.push(listLine(row.level, row.kind === 'code' ? 'cm-li-code' : to > from ? 'cm-li cm-li-hang' : 'cm-li').range(pos))
-    if (to > from) out.push((mark && (mark === boxNum || !touches(from, to)) ? mark : boxRaw).range(from, to))
+  for (const row of rows.values()) {
+    const { from, mark } = row
+    let { to } = row
+    if (!row.code && !mark) while (/[ \t]/.test(doc.sliceString(to, to + 1))) to++
+    out.push(indent(row.path, row.code ? 'cm-nest cm-nest-code' : 'cm-nest').range(from))
+    if (to === from) continue
+    if (touches(from, to)) out.push((mark === boxNum ? boxNum : boxRaw).range(from, to))
+    else if (mark === boxNum) {
+      hide(from, row.markAt)
+      out.push(boxNum.range(row.markAt, to))
+    } else if (mark) out.push(mark.range(from, to))
+    else hide(from, to)
   }
   return out
 }

@@ -6,6 +6,7 @@ import { type EditorState, type Range, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view'
 import type { Tree } from '@lezer/common'
 import { eachBlock } from './blocks'
+import { ImageWidget, imageCtx } from './images'
 
 export type Align = '' | 'left' | 'center' | 'right'
 
@@ -58,27 +59,36 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** A small inline Markdown renderer for table cells: code, bold, italic, strike, links. */
 export function renderInline(src: string): string {
-  const codes: string[] = []
-  let s = src.replace(/(`+)(.+?)\1/g, (_, __, code: string) => {
-    codes.push(`<code class="cm-inline-code">${esc(code.trim())}</code>`)
-    return `\u0000${codes.length - 1}\u0000`
-  })
+  // Finished pieces wait in here, so the rules after them do not find marks inside an address or code.
+  const held: string[] = []
+  const hold = (html: string) => `\u0000${held.push(html) - 1}\u0000`
+  let s = src.replace(/(`+)(.+?)\1/g, (_, __, code: string) => hold(`<code class="cm-inline-code">${esc(code.trim())}</code>`))
   s = esc(s)
-  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, text: string, url: string) => `<span class="cm-link" data-url="${url}">${text}</span>`)
+  s = s.replace(/!\[([^\]]*)\]\((&lt;.*?&gt;|[^)\s]*)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, alt: string, url: string) => hold(`<span class="cm-cell-image" data-src="${url}" data-alt="${alt}"></span>`))
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)/g, (_, text: string, url: string) => `${hold(`<span class="cm-link" data-url="${url}">`)}${text}</span>`)
+  s = s.replace(/\bhttps?:\/\/[^\s<\u0000]+/g, (url) => hold(`<span class="cm-link" data-url="${url}">${url}</span>`))
   s = s.replace(/\*\*(.+?)\*\*|__(.+?)__/g, (_, a, b) => `<strong>${a ?? b}</strong>`)
   s = s.replace(/(^|[^*\w])\*(?!\s)(.+?)\*(?!\w)|(^|\W)_(?!\s)(.+?)_(?!\w)/g, (_, p1, a, p2, b) => `${p1 ?? p2}<em>${a ?? b}</em>`)
   s = s.replace(/~~(.+?)~~/g, '<del>$1</del>')
   s = s.replace(/\\([\\`*_{}[\]()#+\-.!|~])/g, '$1')
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => codes[Number(i)])
+  s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)])
+  // Only very long words may be broken; the others keep their column wide enough.
+  return s.replace(/(^|>)([^<]*)/g, (_, tag: string, text: string) => tag + text.replace(/\S{28,}/g, '<span class="long">$&</span>'))
 }
 
 export class TableWidget extends WidgetType {
+  /** What its pictures depend on. */
+  private readonly images = imageCtx.dir + imageCtx.remote
   constructor(readonly source: string, readonly table: Table) {
     super()
   }
 
+  current(): boolean {
+    return this.images === imageCtx.dir + imageCtx.remote
+  }
+
   eq(o: TableWidget): boolean {
-    return o.source === this.source
+    return o.source === this.source && o.images === this.images
   }
 
   toDOM(view: EditorView): HTMLElement {
@@ -92,6 +102,9 @@ export class TableWidget extends WidgetType {
     }
     const row = (cells: string[], tag: 'th' | 'td') => `<tr>${Array.from({ length: cols }, (_, i) => cell(tag, cells[i], i)).join('')}</tr>`
     wrap.innerHTML = `<table><thead>${row(t.head, 'th')}</thead><tbody>${t.rows.map((r) => row(r, 'td')).join('')}</tbody></table>`
+    for (const s of wrap.querySelectorAll<HTMLElement>('.cm-cell-image')) {
+      s.replaceWith(new ImageWidget(s.dataset.src!, s.dataset.alt!, imageCtx.dir, imageCtx.remote).toDOM(view))
+    }
     wrap.addEventListener('mousedown', (e) => {
       if ((e.ctrlKey || e.metaKey) && (e.target as HTMLElement).closest('.cm-link')) return // live preview opens it
       e.preventDefault()
@@ -131,7 +144,7 @@ export function findTables(state: EditorState, tree: Tree): Found[] {
     if (start !== from) return
     const to = state.doc.lineAt(start + block.length).to
     let widget = parsed.get(block)
-    if (widget === undefined) {
+    if (widget === undefined || (widget && !widget.current())) {
       const source = state.sliceDoc(from, to)
       const table = parseTable(source)
       parsed.set(block, (widget = table ? new TableWidget(source, table) : false))

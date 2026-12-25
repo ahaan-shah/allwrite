@@ -229,6 +229,8 @@ body.focus-mode #editor { border-radius: 0; }
 .find .pill-btn:last-child { margin-right: 1px; }
 
 
+/* Each line runs the way its own text does. */
+.mode-prose .cm-line, .cm-table-widget th, .cm-table-widget td { unicode-bidi: plaintext; }
 .mode-prose .cm-content { max-width: calc(var(--col) * 1ch + 56px); margin: 0 auto; }
 /* Line numbers in prose: the gutter sits right beside the centered text column
    (the two auto margins split the free space), not at the window edge. */
@@ -295,34 +297,28 @@ body.focus-mode #editor { border-radius: 0; }
 }
 
 .cm-line.cm-table { font-family: var(--font-code); font-size: 0.88em; white-space: pre; }
-.cm-table-widget { padding: 6px 28px; overflow-x: auto; cursor: text; }
-.cm-table-widget table { border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 40%; }
+.cm-table-widget { margin: 0 28px; padding: 6px 0; overflow-x: auto; cursor: text; }
+.cm-table-widget table { overflow-wrap: normal; word-break: normal; border-collapse: separate; border-spacing: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 40%; }
 .cm-table-widget th, .cm-table-widget td { padding: 0.35em 0.9em; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
 .cm-table-widget th + th, .cm-table-widget td + td { border-left: 1px solid var(--line); }
 .cm-table-widget tbody tr:last-child td { border-bottom: 0; }
 .cm-table-widget th { font-weight: 600; color: var(--bright); background: var(--well); }
+.cm-table-widget .long { overflow-wrap: anywhere; }
+.cm-table-widget .cm-image img { max-height: 10em; }
 .cm-table-widget code { font-size: 0.88em; }
 .cm-table-widget strong { color: var(--bright); }
 
-.cm-line.cm-quote {
-  margin-left: 28px;
-  padding-left: 16px;
-  border-left: 3px solid var(--chosen);
-  color: var(--quote);
-}
 
-/* Lists: text starts at one column per level (--li), wrapped rows hang under it, and the marker
-   sits in a box right before it. */
-.cm-line.cm-li { --step: calc(var(--font-size) * 1.75); --edge-x: 28px; --in: calc(var(--li) * var(--step)); padding-left: calc(var(--edge-x) + var(--in)); }
-.cm-line.cm-li.cm-quote { --edge-x: 16px; }
-.cm-line.cm-li-code { --in: 0em; }
-.cm-line.cm-codeblock.cm-li-code { margin-left: calc(28px + var(--li) * var(--font-size) * 1.75); }
-.cm-line.cm-table.cm-li-code { margin-left: calc(var(--li) * var(--font-size) * 1.75); }
-.cm-line.cm-li-hang { text-indent: calc(var(--in) * -1); }
-/* The box has a fixed width and its content sits at the right, so whatever it shows (a bullet, "100.", or the
-   marker as typed), the text after it stays put. What does not fit runs out to the left, into spare room. */
-.cm-li-box { display: inline-block; box-sizing: content-box; width: calc(var(--in) + 5em); margin-left: -5em; text-indent: 0; text-align: right; white-space: pre; }
-.cm-line.cm-li-quote { margin-left: calc(28px + var(--li) * var(--font-size) * 1.75); }
+/* Lines in lists and quotes: --x is their indent and --bars the quotes they are in (livePreview.ts).
+   The box before the text takes no room of its own and its content sits at the right, so whatever it shows
+   (a bullet, "100.", or the marks as typed) runs out to the left and the text stays put. */
+.cm-content { --step: calc(var(--font-size) * 1.75); --quote-step: 19px; }
+.cm-line.cm-nest { position: relative; padding-left: calc(28px + var(--x)); }
+.cm-line.cm-quote { color: var(--quote); }
+.cm-line.cm-quote::before { content: ""; position: absolute; top: 0; bottom: 0; left: 28px; width: var(--x); background: var(--bars); pointer-events: none; }
+.cm-line.cm-codeblock.cm-nest-code { padding-left: 16px; margin-left: calc(28px + var(--x)); }
+.cm-line.cm-codeblock.cm-nest-code::before { left: calc(-1 * var(--x)); }
+.cm-li-box { display: inline-block; width: 16em; margin-left: -16em; text-align: right; white-space: pre; }
 .cm-bullet::after { content: ""; display: inline-block; width: 0.55em; }
 .cm-bullet { color: var(--muted); font-weight: 700; }
 .cm-list-num { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -334,7 +330,6 @@ body.focus-mode #editor { border-radius: 0; }
   width: 1em;
   height: 1em;
   margin: 0 0.45em 0 0;
-  text-indent: 0;
   vertical-align: -0.14em;
   border: 1.5px solid var(--muted);
   border-radius: 0.25em;
@@ -357,7 +352,10 @@ body.focus-mode #editor { border-radius: 0; }
 
 .cm-hr { display: inline-block; width: 100%; height: 0; border-top: 1px solid var(--chosen); vertical-align: middle; }
 
-.cm-image { display: block; padding: 6px 0; }
+.mode-live .cm-h-more { padding-top: 0; }
+
+/* In the line, as in a browser: a small one sits in its sentence, a big one fills the column. */
+.cm-image { display: inline-block; max-width: 100%; padding: 4px 0; vertical-align: middle; }
 .cm-image img { display: block; max-width: 100%; max-height: 28em; width: auto; height: auto; border-radius: 8px; }
 .cm-image-missing {
   display: inline-block;

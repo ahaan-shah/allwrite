@@ -1,6 +1,9 @@
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { EditorState } from '@codemirror/state'
+import { ensureSyntaxTree } from '@codemirror/language'
 import { describe, expect, it } from 'vitest'
+import { eachBlock } from '../src/editor/blocks'
+import { frontMatter } from '../src/editor/frontMatter'
 import { buildDecorations } from '../src/editor/livePreview'
 
 function decos(doc: string, cursor: number, visible = [{ from: 0, to: doc.length }]) {
@@ -74,23 +77,35 @@ describe('live preview decorations', () => {
     expect(decos(doc, 4).filter((x) => x.kind === 'bullet').map((x) => x.from)).toEqual([0, 6])
   })
 
-  const listRows = (doc: string) => decos(doc, far(doc)).filter((x) => x.kind === 'list').map((x) => [x.from, x.spec.level])
+  /** Lines in lists and quotes, by where they start and what they are in (L: list item, Q: quote). */
+  const nest = (doc: string, visible?: Array<{ from: number; to: number }>) => decos(doc, far(doc), visible).filter((x) => x.kind === 'nest').map((x) => [x.from, x.spec.path])
 
   it('gives list text one column per level, whatever the indent in the file', () => {
     const doc = '- a\n  1. b\n     - c\n- d\n  more of d\nlazy\n\nend'
-    expect(listRows(doc)).toEqual([[0, 1], [4, 2], [11, 3], [20, 1], [24, 1], [36, 1]])
-    expect(decos(doc, far(doc)).filter((x) => ['bullet', 'num', 'indent'].includes(x.kind)).map((x) => x.text)).toEqual(['- ', '  1. ', '     - ', '- ', '  '])
-    // a line without any indent has no box to hang
-    expect(decos(doc, far(doc)).filter((x) => x.cls === 'cm-li').map((x) => x.from)).toEqual([36])
+    expect(nest(doc)).toEqual([[0, 'L'], [4, 'LL'], [11, 'LLL'], [20, 'L'], [24, 'L'], [36, 'L']])
+    const kinds = ['bullet', 'num', 'hide']
+    expect(decos(doc, far(doc)).filter((x) => kinds.includes(x.kind)).map((x) => x.text)).toEqual(['- ', '  ', '1. ', '     - ', '- ', '  '])
+    expect(nest('- a\n\t- b\n\t\t- c\n\nend').map((x) => x[1])).toEqual(['L', 'LL', 'LLL'])
+    expect(nest('- a\n    - b\n        - c\n\nend').map((x) => x[1])).toEqual(['L', 'LL', 'LLL'])
+    expect(nest('99. a\n100. b\n     - c\n\nend').map((x) => x[1])).toEqual(['L', 'L', 'LL'])
   })
 
-  it('keeps list rows right inside quotes, around code and when only part is visible', () => {
-    const quoted = '> - a\n>   more\n> - b\n\nend'
-    expect(decos(quoted, far(quoted)).filter((x) => ['bullet', 'indent'].includes(x.kind)).map((x) => x.text)).toEqual(['- ', '  ', '- '])
-    expect(listRows('- a\n  ```\n  code\n  ```\n- b\n\nend')).toEqual([[0, 1], [4, 1], [10, 1], [17, 1], [23, 1]])
-    const doc = '- a\n- b\n  - c\n- d\n\nend'
-    const part = decos(doc, far(doc), [{ from: 4, to: 7 }, { from: 14, to: 17 }]).filter((x) => x.kind === 'list')
-    expect(part.map((x) => x.from)).toEqual([4, 14])
+  it('nests lists and quotes in any order', () => {
+    const doc = '> - a\n>   more\n> > b\n\n- c\n  > d\n  > - e\n\nend'
+    expect(nest(doc)).toEqual([[0, 'QL'], [6, 'QL'], [15, 'QQ'], [22, 'L'], [26, 'LQ'], [32, 'LQL']])
+    expect(decos(doc, far(doc)).filter((x) => ['bullet', 'hide'].includes(x.kind)).map((x) => x.text)).toEqual(['> - ', '>   ', '> > ', '- ', '  > ', '  > - '])
+  })
+
+  it('starts code in a list at its text column and counts no line twice', () => {
+    const doc = '- a\n  ```\n    code\n  ```\n- b\n\nend'
+    expect(nest(doc).map((x) => x[1])).toEqual(['L', 'L', 'L', 'L', 'L'])
+    const lines = decos(doc, far(doc)).filter((x) => x.cls === 'cm-nest cm-nest-code').map((x) => x.from)
+    expect(lines).toEqual([4, 10, 19])
+    // only the item's own indent goes; the code keeps its two spaces
+    expect(decos(doc, far(doc)).filter((x) => x.kind === 'hide' && x.from === 10).map((x) => x.text)).toEqual(['  '])
+    const long = '- a\n- b\n  - c\n- d\n\nend'
+    expect(nest(long, [{ from: 4, to: 7 }, { from: 14, to: 17 }])).toEqual([[4, 'L'], [14, 'L']])
+    expect(nest(long, [{ from: 0, to: 9 }, { from: 9, to: 17 }])).toEqual([[0, 'L'], [4, 'L'], [8, 'LL'], [14, 'L']])
   })
 
   it('turns task markers into checkboxes', () => {
@@ -109,9 +124,30 @@ describe('live preview decorations', () => {
   it('styles quotes and hides the marker', () => {
     const doc = '> quoted\n> more\n\nend'
     const d = decos(doc, far(doc))
-    expect(d.filter((x) => x.cls === 'cm-quote').map((x) => x.from)).toEqual([0, 9])
+    expect(d.filter((x) => x.cls === 'cm-nest cm-quote').map((x) => x.from)).toEqual([0, 9])
     expect(hidden(doc, far(doc))).toEqual(['> ', '> '])
-    expect(hidden(doc, 3)).toEqual(['> '])
+    expect(hidden(doc, 3)).toEqual(['> ', '> ']) // in the text: nothing moves
+    expect(hidden(doc, 1)).toEqual(['> '])
+  })
+
+  it('shows front matter as it is', () => {
+    const state = (doc: string) => EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage, extensions: [frontMatter] })] })
+    const top = (doc: string) => {
+      const names: string[] = []
+      eachBlock(ensureSyntaxTree(state(doc), doc.length, 1000)!, (name) => void names.push(name))
+      return names
+    }
+    expect(top('---\ntitle: a\ntags:\n  - b\n---\n\n# c')).toEqual(['FrontMatter', 'ATXHeading1'])
+    expect(top('---\ntitle: a\n---')).toEqual(['FrontMatter'])
+    expect(top('---\ntitle: a\n\ntext')).toEqual(['FrontMatter', 'Paragraph'])
+    expect(top('---\n\ntext')).toEqual(['HorizontalRule', 'Paragraph'])
+    expect(top('a\n\n---\nb: c\n\n---')).toEqual(['Paragraph', 'HorizontalRule', 'Paragraph', 'HorizontalRule'])
+  })
+
+  it('hides the line under a heading and the backslash of a break', () => {
+    expect(hidden('Two\nlines\n===\n\nend', far('Two\nlines\n===\n\nend'))).toEqual(['==='])
+    expect(hidden('a\\\nb\n\nend', 8)).toEqual(['\\'])
+    expect(hidden('`` a ` b ``\n\nend', 14)).toEqual(['`` ', ' ``'])
   })
 
   it('replaces horizontal rules', () => {
